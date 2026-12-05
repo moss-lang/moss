@@ -37,7 +37,7 @@ Proof.
   destruct Ex as [p s d ns n D _ _|p m t imp u e ns M I _ _ _ Dis|p m t imp a M I _].
   - cbn. rewrite D. discriminate.
   - assert (Lt : Loaded b t) by (eapply LoadImport; [exact Lp|exact M|apply explicit_in_imports; exact I]).
-    destruct Dis as [Ex'|[_ [_ Ex']]]; pose proof (IH _ _ _ _ Ex' Lt) as G; destruct e; exact G.
+    exact (IH _ _ _ _ Dis Lt).
   - cbn. eapply LoadImport; [exact Lp|exact M|apply explicit_in_imports; exact I].
 Qed.
 
@@ -58,9 +58,7 @@ Proof.
   destruct (w_exp W t NSName seg) as [e1|] eqn:E1.
   - apply (IH e1); [|exact R]. apply (proj1 (@wo_exports b W Wo t NSName seg e1 Ge)) in E1.
     exact (exports_good _ _ _ _ E1 Ge).
-  - destruct (w_exp W t NSAlias seg) as [e1|] eqn:E2; [|discriminate].
-    apply (IH e1); [|exact R]. apply (proj1 (@wo_exports b W Wo t NSAlias seg e1 Ge)) in E2.
-    exact (exports_good _ _ _ _ E2 Ge).
+  - discriminate.
 Qed.
 
 Lemma resolve_sym_declared : forall p pa s, Loaded b p -> resolve_sym W p pa = Some s -> w_decl W s <> None.
@@ -70,8 +68,7 @@ Proof.
   assert (G : exists e, Good e /\ resolve_rest W e rest = Some (ESym s)).
   { destruct (w_scope W p NSName hd) as [e|] eqn:S1.
     - exists e. split; [exact (scope_good _ _ _ _ Lp S1)|]. destruct (resolve_rest W e rest) as [[]|]; congruence.
-    - destruct (w_scope W p NSAlias hd) as [e|] eqn:S2; [|discriminate].
-      exists e. split; [exact (scope_good _ _ _ _ Lp S2)|]. destruct (resolve_rest W e rest) as [[]|]; congruence. }
+    - discriminate. }
   destruct G as [e [Ge R']]. exact (resolve_rest_good _ _ _ Ge R').
 Qed.
 

@@ -112,14 +112,22 @@ Definition ent_eqb (a b : ent) : bool :=
 
 Record gmod : Type := GMod {
   gm_path : string;
-  gm_names : list (name * nat);
+  gm_dotless : list (name * ent);
   gm_detached : list (name * nat);
   gm_attached : list ((nat * name) * nat);
-  gm_aliases : list (name * nat);
-  gm_exp_names : list (name * nat);
-  gm_exp_detached : list (name * nat);
-  gm_exp_aliases : list (name * nat)
+  gm_exp_dotless : list (name * ent);
+  gm_exp_detached : list (name * nat)
 }.
+
+(* Symbol-only clients of the dotless scope discard module entries. *)
+Fixpoint symbol_entries (entries : list (name * ent)) : list (name * nat) :=
+  match entries with
+  | [] => []
+  | (n, ESym s) :: rest => (n, s) :: symbol_entries rest
+  | (n, EMod _) :: rest => filter (fun entry => negb (String.eqb n (fst entry))) (symbol_entries rest)
+  end.
+
+Definition gm_names (m : gmod) : list (name * nat) := symbol_entries (gm_dotless m).
 
 Definition attached_eqb (a b : nat * name) : bool :=
   Nat.eqb (fst a) (fst b) && String.eqb (snd a) (snd b).
@@ -164,11 +172,11 @@ Definition fresh_sym (st : decl_st) (mi : nat) (n : string) (k : kind) (d : adec
 
 Definition define_name (st : decl_st) (n : name) (id : nat) : res decl_st :=
   let m := ds_mod st in
-  match sassoc n (gm_names m) with
+  match sassoc n (gm_dotless m) with
   | Some _ => err_in m ("duplicate definition of `" ++ n ++ "`")
   | None =>
-      Good (DSt (GMod (gm_path m) (gm_names m +++ [(n, id)]) (gm_detached m) (gm_attached m)
-                      (gm_aliases m) (gm_exp_names m) (gm_exp_detached m) (gm_exp_aliases m))
+      Good (DSt (GMod (gm_path m) (gm_dotless m +++ [(n, ESym id)]) (gm_detached m) (gm_attached m)
+                      (gm_exp_dotless m) (gm_exp_detached m))
                 (ds_syms st) (ds_next st) (ds_pending st))
   end.
 
@@ -191,9 +199,9 @@ Fixpoint declare_walk (fuel : nat) (mi : nat) (st : decl_st) (asm : list aitem)
                 | None =>
                     let '(id, st1) := fresh_sym st mi ("." ++ n) KMethod d None asm in
                     let m1 := ds_mod st1 in
-                    Good (DSt (GMod (gm_path m1) (gm_names m1) (gm_detached m1 +++ [(n, id)])
-                                    (gm_attached m1) (gm_aliases m1) (gm_exp_names m1)
-                                    (gm_exp_detached m1) (gm_exp_aliases m1))
+                    Good (DSt (GMod (gm_path m1) (gm_dotless m1) (gm_detached m1 +++ [(n, id)])
+                                    (gm_attached m1)
+                                    (gm_exp_dotless m1) (gm_exp_detached m1))
                               (ds_syms st1) (ds_next st1) (ds_pending st1))
                 end
             end
@@ -230,10 +238,9 @@ Fixpoint declare_attached (mi : nat) (st : decl_st) (ps : list (adecl * list ait
                 | None =>
                     let '(id, st1) := fresh_sym st mi (rn ++ "." ++ n) KMethod d (Some rid) asm in
                     let m1 := ds_mod st1 in
-                    Good (DSt (GMod (gm_path m1) (gm_names m1) (gm_detached m1)
+                    Good (DSt (GMod (gm_path m1) (gm_dotless m1) (gm_detached m1)
                                     (gm_attached m1 +++ [((rid, n), id)])
-                                    (gm_aliases m1) (gm_exp_names m1)
-                                    (gm_exp_detached m1) (gm_exp_aliases m1))
+                                    (gm_exp_dotless m1) (gm_exp_detached m1))
                               (ds_syms st1) (ds_next st1) (ds_pending st1))
                 end
             end
@@ -244,34 +251,40 @@ Fixpoint declare_attached (mi : nat) (st : decl_st) (ps : list (adecl * list ait
 
 Definition declare (mi : nat) (path : string) (f : afile) (syms : nmap gsym) (next : nat)
     : res (gmod * nmap gsym * nat) :=
-  let st0 := DSt (GMod path [] [] [] [] [] [] []) syms next [] in
+  let st0 := DSt (GMod path [] [] [] [] []) syms next [] in
   let* st1 := declare_walk 100000 mi st0 [] (f_decls f) in
   let* st2 := declare_attached mi (DSt (ds_mod st1) (ds_syms st1) (ds_next st1) []) (ds_pending st1) in
   let m := ds_mod st2 in
-  Good (GMod (gm_path m) (gm_names m) (gm_detached m) (gm_attached m) (gm_aliases m)
-             (gm_names m) (gm_detached m) [], ds_syms st2, ds_next st2).
+  Good (GMod (gm_path m) (gm_dotless m) (gm_detached m) (gm_attached m)
+             (gm_dotless m) (gm_detached m), ds_syms st2, ds_next st2).
 
 (* ---- link (collect.link) ---- *)
 
-Definition bind_name (m : gmod) (tbl : list (name * nat)) (n : name) (s : nat)
-    : res (list (name * nat)) :=
+Definition bind_name {V} (eqb : V -> V -> bool) (m : gmod) (tbl : list (name * V))
+    (n : name) (s : V) : res (list (name * V)) :=
   match sassoc n tbl with
-  | Some s' => if Nat.eqb s s' then Good tbl
+  | Some s' => if eqb s s' then Good tbl
                else err_in m ("`" ++ n ++ "` would refer to two different symbols (D44)")
   | None => Good (tbl +++ [(n, s)])
   end.
 
-Fixpoint bind_all (m : gmod) (tbl : list (name * nat)) (xs : list (name * nat))
-    : res (list (name * nat)) :=
+Fixpoint bind_all {V} (eqb : V -> V -> bool) (m : gmod) (tbl : list (name * V))
+    (xs : list (name * V)) : res (list (name * V)) :=
   match xs with
   | [] => Good tbl
-  | (n, s) :: r => let* t := bind_name m tbl n s in bind_all m t r
+  | (n, s) :: r => let* t := bind_name eqb m tbl n s in bind_all eqb m t r
   end.
 
-Definition with_names (m : gmod) (nm dt al enm edt eal : list (name * nat)) : gmod :=
-  GMod (gm_path m) nm dt (gm_attached m) al enm edt eal.
+Definition with_names (m : gmod) (nm : list (name * ent)) (dt : list (name * nat))
+    (enm : list (name * ent)) (edt : list (name * nat)) : gmod :=
+  GMod (gm_path m) nm dt (gm_attached m) enm edt.
 
-Fixpoint link_uses (m : gmod) (target : gmod) (tidx : nat) (us : list ause) : res gmod :=
+Definition export_dotless (m : gmod) (n : name) (e : ent) : res gmod :=
+  let* nm := bind_name ent_eqb m (gm_dotless m) n e in
+  Good (with_names m nm (gm_detached m)
+                 (aset String.eqb n e (gm_exp_dotless m)) (gm_exp_detached m)).
+
+Fixpoint link_uses (m : gmod) (target : gmod) (us : list ause) : res gmod :=
   match us with
   | [] => Good m
   | u :: rest =>
@@ -281,52 +294,36 @@ Fixpoint link_uses (m : gmod) (target : gmod) (tidx : nat) (us : list ause) : re
           match sassoc (u_name u) (gm_exp_detached target) with
           | None => err_in m ("`" ++ gm_path target ++ "` does not export `." ++ u_name u ++ "`")
           | Some s =>
-              let* dt := bind_name m (gm_detached m) local s in
-              Good (with_names m (gm_names m) dt (gm_aliases m) (gm_exp_names m)
-                               (aset String.eqb local s (gm_exp_detached m)) (gm_exp_aliases m))
+              let* dt := bind_name Nat.eqb m (gm_detached m) local s in
+              Good (with_names m (gm_dotless m) dt (gm_exp_dotless m)
+                               (aset String.eqb local s (gm_exp_detached m)))
           end
         else
-          match sassoc (u_name u) (gm_exp_names target) with
-          | Some s =>
-              let* nm := bind_name m (gm_names m) local s in
-              Good (with_names m nm (gm_detached m) (gm_aliases m)
-                               (aset String.eqb local s (gm_exp_names m)) (gm_exp_detached m)
-                               (gm_exp_aliases m))
-          | None =>
-              match sassoc (u_name u) (gm_exp_aliases target) with
-              | Some sub =>
-                  let* al := bind_name m (gm_aliases m) local sub in
-                  Good (with_names m (gm_names m) (gm_detached m) al (gm_exp_names m)
-                                   (gm_exp_detached m) (aset String.eqb local sub (gm_exp_aliases m)))
-              | None => err_in m ("`" ++ gm_path target ++ "` does not export `" ++ u_name u ++ "`")
-              end
+          match sassoc (u_name u) (gm_exp_dotless target) with
+          | Some e => export_dotless m local e
+          | None => err_in m ("`" ++ gm_path target ++ "` does not export `" ++ u_name u ++ "`")
           end in
-      link_uses m' target tidx rest
+      link_uses m' target rest
   end.
 
 Definition link (m : gmod) (target : gmod) (tidx : nat) (imp : aimport) : res gmod :=
   let* m1 :=
     match i_alias imp with
-    | Some a =>
-        let* al := bind_name m (gm_aliases m) a tidx in
-        Good (with_names m (gm_names m) (gm_detached m) al (gm_exp_names m) (gm_exp_detached m)
-                         (aset String.eqb a tidx (gm_exp_aliases m)))
+    | Some a => export_dotless m a (EMod tidx)
     | None => Good m
     end in
   if i_glob imp then
-    let* nm := bind_all m1 (gm_names m1) (gm_exp_names target) in
-    let* dt := bind_all m1 (gm_detached m1) (gm_exp_detached target) in
-    let* al := bind_all m1 (gm_aliases m1) (gm_exp_aliases target) in
-    Good (with_names m1 nm dt al (gm_exp_names m1) (gm_exp_detached m1) (gm_exp_aliases m1))
-  else link_uses m1 target tidx (i_uses imp).
+    let* nm := bind_all ent_eqb m1 (gm_dotless m1) (gm_exp_dotless target) in
+    let* dt := bind_all Nat.eqb m1 (gm_detached m1) (gm_exp_detached target) in
+    Good (with_names m1 nm dt (gm_exp_dotless m1) (gm_exp_detached m1))
+  else link_uses m1 target (i_uses imp).
 
 (* Explicit imports remain strict. The implicit prelude is linked last
    using left-biased lookup, without changing what the module exports. *)
 Definition prelude_fallback (m defaults : gmod) : gmod :=
-  with_names m (gm_names m +++ gm_exp_names defaults)
+  with_names m (gm_dotless m +++ gm_exp_dotless defaults)
                (gm_detached m +++ gm_exp_detached defaults)
-               (gm_aliases m +++ gm_exp_aliases defaults)
-               (gm_exp_names m) (gm_exp_detached m) (gm_exp_aliases m).
+               (gm_exp_dotless m) (gm_exp_detached m).
 
 Fixpoint link_modules (mods : nmap gmod) (m : gmod) (ds : list (nat * aimport)) : res gmod :=
   match ds with
@@ -419,18 +416,14 @@ Definition load_world (b : bundle) : res world :=
 (* ---- resolution (collect.resolve_path, resolve_detached) ---- *)
 
 Definition get_mod (w : world) (i : nat) : gmod :=
-  opt_default (GMod "?" [] [] [] [] [] [] []) (nget (w_mods w) i).
+  opt_default (GMod "?" [] [] [] [] []) (nget (w_mods w) i).
 
 Definition resolve_path (w : world) (mi : nat) (p : path) : res (option ent) :=
   let m := get_mod w mi in
   match p with
   | [] => Good None
   | hd :: rest =>
-      let first := match sassoc hd (gm_names m) with
-                   | Some s => Some (ESym s)
-                   | None => option_map EMod (sassoc hd (gm_aliases m))
-                   end in
-      match first with
+      match sassoc hd (gm_dotless m) with
       | None => Good None
       | Some e0 =>
           let fix go (cur : ent) (hd : string) (segs : list string) : res (option ent) :=
@@ -441,13 +434,9 @@ Definition resolve_path (w : world) (mi : nat) (p : path) : res (option ent) :=
                 | ESym _ => err_in m ("`" ++ hd ++ "` is not a module")
                 | EMod ci =>
                     let cm := get_mod w ci in
-                    match sassoc seg (gm_exp_names cm) with
-                    | Some s => go (ESym s) seg r
-                    | None =>
-                        match sassoc seg (gm_exp_aliases cm) with
-                        | Some s => go (EMod s) seg r
-                        | None => err_in m ("`" ++ gm_path cm ++ "` does not export `" ++ seg ++ "`")
-                        end
+                    match sassoc seg (gm_exp_dotless cm) with
+                    | Some e => go e seg r
+                    | None => err_in m ("`" ++ gm_path cm ++ "` does not export `" ++ seg ++ "`")
                     end
                 end
             end in

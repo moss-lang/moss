@@ -1228,7 +1228,7 @@ Definition kind_of (d : adecl) : option dkind :=
 (* The name a declaration is filed under: plain names (types, tags,
    aliases, vals, fns, contexts, functors) and detached methods `.m`; an
    attached method `R.m` is filed under its receiver instead ([D61]). *)
-Inductive nspace := NSName | NSDetached | NSAlias.
+Inductive nspace := NSName | NSDetached.
 
 Definition filed_name (d : adecl) : option (nspace * name) :=
   match d with
@@ -1321,15 +1321,11 @@ Inductive Exports (b : bundle) (W : world) : string -> nspace -> name -> ent -> 
     module_of b p = Some m -> In (t, imp) (explicit_imports m) -> i_glob imp = false ->
     In u (i_uses imp) ->
     ns = (if u_dot u then NSDetached else NSName) ->
-    (* a plain name is the symbol t exports under it, else the module alias
-       (as path resolution reads it): note 25 *)
-    (Exports b W t ns (u_name u) e \/
-     (u_dot u = false /\ w_exp W t NSName (u_name u) = None /\ Exports b W t NSAlias (u_name u) e)) ->
-    Exports b W p (match e with EMod _ => NSAlias | _ => ns end)
-            (match u_alias u with Some (_, a) => a | None => u_name u end) e
+    Exports b W t ns (u_name u) e ->
+    Exports b W p ns (match u_alias u with Some (_, a) => a | None => u_name u end) e
 | ExAlias : forall p m t imp a,
     module_of b p = Some m -> In (t, imp) (explicit_imports m) -> i_alias imp = Some a ->
-    Exports b W p NSAlias a (EMod t).
+    Exports b W p NSName a (EMod t).
 
 Inductive OrdinaryScope (b : bundle) (W : world) : string -> nspace -> name -> ent -> Prop :=
 | ScExported : forall p ns n e, Exports b W p ns n e -> OrdinaryScope b W p ns n e
@@ -1358,11 +1354,10 @@ Fixpoint resolve_rest (W : world) (e : ent) (segs : list name) : option ent :=
   | seg :: r =>
       match e with
       | ESym _ => None
-      | EMod t =>
-          match w_exp W t NSName seg with
-          | Some e' => resolve_rest W e' r
-          | None => match w_exp W t NSAlias seg with Some e' => resolve_rest W e' r | None => None end
-          end
+      | EMod t => match w_exp W t NSName seg with
+                  | Some e' => resolve_rest W e' r
+                  | None => None
+                  end
       end
   end.
 
@@ -1372,7 +1367,7 @@ Definition resolve (W : world) (p : string) (pa : path) : option ent :=
   | hd :: rest =>
       match w_scope W p NSName hd with
       | Some e => resolve_rest W e rest
-      | None => match w_scope W p NSAlias hd with Some e => resolve_rest W e rest | None => None end
+      | None => None
       end
   end.
 

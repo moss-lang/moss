@@ -130,7 +130,10 @@ DRAFT NOTES — where the draft departs from the elaborator (Elab.v), and
       the symbol, as path resolution (`resolve`) reads the first segment.
       ExUse's alias branch now requires that t export no symbol of that
       name (`w_exp W t NSName (u_name u) = None`).  Without it no reading
-      of such a bundle by the elaborator is a `WorldOf`.
+      of such a bundle by the elaborator is a `WorldOf`. This describes the
+      former three-namespace rules. Under the current D44 rule these exports
+      conflict in one dotless namespace, and `use` copies that namespace's
+      single entry.
   26. (elaborator support fixed, not the relation) NMap.nset walked a fixed
       64 levels, so a key of 2^64 or more was silently not stored; no
       theorem about the loader's symbol table could hold for every bundle.

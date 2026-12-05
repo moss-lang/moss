@@ -190,6 +190,58 @@ Hypothesis Hold : forall s, next0 <= s -> nget syms0 s = None.
 
 Definition Leaf (asm : list aitem) (d : adecl) : Prop := A.OccursIn (f_decls f) asm d.
 
+Definition tag_symbols (rows : list (name * nat)) : list (name * ent) :=
+  map (fun row => (fst row, ESym (snd row))) rows.
+
+Lemma sassoc_tag_symbols : forall n rows,
+  sassoc n (tag_symbols rows) = option_map ESym (sassoc n rows).
+Proof.
+  intros n rows. induction rows as [|[k v] rows IH]; [reflexivity|].
+  cbn [tag_symbols map fst snd sassoc assoc]. destruct (String.eqb n k); auto.
+Qed.
+
+Lemma sassoc_without_name : forall V n k (rows : list (name * V)),
+  sassoc n (filter (fun row => negb (String.eqb k (fst row))) rows) =
+  if String.eqb n k then None else sassoc n rows.
+Proof.
+  intros V n k rows. induction rows as [|[key v] rows IH].
+  - destruct (String.eqb n k); reflexivity.
+  - cbn [filter fst]. destruct (String.eqb_spec k key) as [->|Hk].
+    + cbn [negb sassoc assoc]. rewrite IH. destruct (String.eqb n key); reflexivity.
+    + cbn [negb sassoc assoc]. destruct (String.eqb_spec n key) as [->|Hn].
+      * destruct (String.eqb_spec key k); congruence.
+      * exact IH.
+Qed.
+
+Lemma sassoc_symbol_entries : forall n rows,
+  sassoc n (symbol_entries rows) =
+  match sassoc n rows with Some (ESym s) => Some s | _ => None end.
+Proof.
+  intros n rows. induction rows as [|[k [s|j]] rows IH]; [reflexivity| |].
+  - cbn [symbol_entries sassoc assoc]. destruct (String.eqb n k); auto.
+  - cbn [symbol_entries sassoc assoc]. rewrite sassoc_without_name, IH.
+    destruct (String.eqb n k); reflexivity.
+Qed.
+
+Lemma sassoc_gm_names : forall n m s,
+  sassoc n (gm_names m) = Some s <-> sassoc n (gm_dotless m) = Some (ESym s).
+Proof. intros; unfold gm_names; rewrite sassoc_symbol_entries; destruct (sassoc n (gm_dotless m)) as [[v|v]|]; split; congruence. Qed.
+
+Lemma map_aset_tags : forall n s rows,
+  tag_symbols (aset String.eqb n s rows) = aset String.eqb n (ESym s) (tag_symbols rows).
+Proof.
+  intros n s rows. induction rows as [|[k t] rows IH]; [reflexivity|].
+  unfold tag_symbols in *. cbn [aset map fst snd].
+  destruct (String.eqb n k); cbn [map fst snd]; now rewrite ?IH.
+Qed.
+
+Lemma symbol_entries_tag_symbols : forall rows, symbol_entries (tag_symbols rows) = rows.
+Proof.
+  unfold tag_symbols. induction rows as [|[n s] rows IH]; cbn [map symbol_entries fst snd].
+  - reflexivity.
+  - now rewrite IH.
+Qed.
+
 Definition ReceiverAt(names:list(name*nat))(g:gsym):Prop:=
  match gs_decl g with
  |ADFn(RAttached rn)_ _ _ _=>gs_recv g=sassoc rn names
@@ -231,7 +283,7 @@ Record DInv (st : decl_st) : Prop := {
        gs_decl g = ADFn (RAttached rn) n ps rt body /\ sassoc rn (gm_names (ds_mod st)) = Some r;
   di_pending : forall d asm, In (d, asm) (ds_pending st) -> Leaf asm d /\ is_attached d;
   di_path : gm_path (ds_mod st) = path;
-  di_aliases : gm_aliases (ds_mod st) = [];
+  di_dotless : gm_dotless (ds_mod st) = tag_symbols (gm_names (ds_mod st));
   di_kind : forall s g, nget (ds_syms st) s = Some g -> next0 <= s -> KindOK g;
   (* only an attached method has a receiver *)
   di_recv : forall s g, nget (ds_syms st) s = Some g -> next0 <= s -> gs_recv g = None \/ gs_kind g = KMethod;
@@ -259,10 +311,26 @@ Lemma fresh_name_spec : forall st n k d asm st1,
 Proof.
   intros st n k d asm st1 Hdef Hf Hk Hl Hkd H.
   unfold define_name in Hdef. cbn [ds_mod ds_syms ds_next ds_pending] in Hdef.
+  pose proof (di_dotless _ H) as Et.
+  assert (En0 : sassoc n (gm_dotless (ds_mod st)) = option_map ESym (sassoc n (gm_names (ds_mod st))))
+    by now rewrite Et, sassoc_tag_symbols.
+  rewrite En0 in Hdef.
   destruct (sassoc n (gm_names (ds_mod st))) eqn:En; [discriminate|].
+  assert (Append : forall s, symbol_entries (gm_dotless (ds_mod st) ++ [(n, ESym s)]) =
+                  gm_names (ds_mod st) ++ [(n, s)]).
+  { intro s. rewrite Et.
+    replace (tag_symbols (gm_names (ds_mod st)) ++ [(n, ESym s)])
+      with (tag_symbols (gm_names (ds_mod st) ++ [(n, s)]))
+      by (unfold tag_symbols; rewrite map_app; reflexivity).
+    apply symbol_entries_tag_symbols. }
   injection Hdef as <-.
   set (id := ds_next st) in *.
   set (g := GSym id mi n k d None asm OSource).
+  assert (Names : gm_names (GMod (gm_path (ds_mod st))
+      (gm_dotless (ds_mod st) ++ [(n, ESym id)])
+      (gm_detached (ds_mod st)) (gm_attached (ds_mod st))
+      (gm_exp_dotless (ds_mod st)) (gm_exp_detached (ds_mod st))) =
+      gm_names (ds_mod st) ++ [(n, id)]) by apply Append.
   assert (Hid : forall s g', nget (ds_syms st) s = Some g' -> s <> id).
   { intros s g' Hs E. subst s. pose proof (dinv_sym_lt _ _ _ H Hs). unfold id in *. lia. }
   assert (Hget : forall s g', nget (ds_syms st) s = Some g' ->
@@ -271,7 +339,7 @@ Proof.
   assert (Hnot : A.filed_name d = Some (A.NSName, n) -> ~ is_attached d).
   { intros E Ha. rewrite (attached_not_filed _ Ha) in E. discriminate. }
   split; [|split].
-  - constructor; cbn [ds_mod ds_syms ds_next ds_pending gm_names gm_detached gm_attached gm_path gm_aliases].
+  - constructor; cbn [ds_mod ds_syms ds_next ds_pending gm_detached gm_attached gm_path gm_dotless].
     + pose proof (di_next _ H). unfold id. lia.
     + intros s Hs. rewrite nget_nset_other; [exact (di_old _ H s Hs)|]. pose proof (di_next _ H). unfold id. lia.
     + intros s Hs. rewrite nget_nset_other; [apply (di_above _ H); unfold id in *; lia | unfold id in *; lia].
@@ -279,17 +347,17 @@ Proof.
       * injection Hg as <-. unfold g. cbn [gs_id gs_mod gs_assumes gs_decl].
         split; [reflexivity|]. split; [reflexivity|]. split; [exact Hl|]. split; [exact Hk|].
         split; [|split; [|]].
-        -- intros n' E. rewrite Hf in E. injection E as <-. apply sassoc_snoc_new. exact En.
+        -- intros n' E. rewrite Hf in E. injection E as <-. first [rewrite Names | unfold gm_names; cbn [gm_dotless]; rewrite Append]. apply sassoc_snoc_new. exact En.
         -- intros n' E. rewrite Hf in E. discriminate.
         -- intro Ha. exfalso. exact (Hnot Hf Ha).
       * destruct (di_sym _ H s g' Hs Hg) as (H1 & H2 & H3 & H4 & H5 & H6 & H7).
         split; [exact H1|]. split; [exact H2|]. split; [exact H3|]. split; [exact H4|].
-        split; [intros n' E; apply sassoc_snoc_old; exact (H5 n' E)|].
+        split; [intros n' E; first [rewrite Names | unfold gm_names; cbn [gm_dotless]; rewrite Append]; apply sassoc_snoc_old; exact (H5 n' E)|].
         split; [exact H6|].
         intro Ha. destruct (H7 Ha) as (rn & n' & ps & rt & body & r & gr & E1 & E2 & E3 & E4 & E5 & E6).
         exists rn, n', ps, rt, body, r, gr. split; [exact E1|].
-        split; [apply sassoc_snoc_old; exact E2|]. split; [apply Hget; exact E3|]. auto.
-    + intros n' s Hs. apply sassoc_snoc_inv in Hs as [Hs|(_ & -> & ->)].
+        split; [first [rewrite Names | unfold gm_names; cbn [gm_dotless]; rewrite Append]; apply sassoc_snoc_old; exact E2|]. split; [apply Hget; exact E3|]. auto.
+    + intros n' s Hs. first [rewrite Names in Hs | unfold gm_names in Hs; cbn [gm_dotless] in Hs; rewrite Append in Hs]. apply sassoc_snoc_inv in Hs as [Hs|(_ & -> & ->)].
       * destruct (di_names _ H n' s Hs) as [Hle (g' & Hg' & Hfg)]. split; [exact Hle|].
         exists g'. split; [apply Hget; exact Hg' | exact Hfg].
       * split; [exact (di_next _ H)|]. exists g. rewrite nget_nset_same. split; [reflexivity | exact Hf].
@@ -297,10 +365,10 @@ Proof.
       exists g'. split; [apply Hget; exact Hg' | exact Hfg].
     + intros r n' s Hs. destruct (di_attached _ H r n' s Hs) as [Hle (g' & rn & ps & rt & body & Hg' & E1 & E2)].
       split; [exact Hle|]. exists g', rn, ps, rt, body. split; [apply Hget; exact Hg'|].
-      split; [exact E1 | apply sassoc_snoc_old; exact E2].
+      split; [exact E1 | first [rewrite Names | unfold gm_names; cbn [gm_dotless]; rewrite Append]; apply sassoc_snoc_old; exact E2].
     + exact (di_pending _ H).
     + exact (di_path _ H).
-    + exact (di_aliases _ H).
+    + first [rewrite Names | unfold gm_names at 1; cbn [gm_dotless]; rewrite Append]. rewrite Et. unfold tag_symbols. rewrite map_app. reflexivity.
     + intros s0 g0 Hg0 Hs0. rewrite nget_nset in Hg0. destruct (Nat.eqb_spec s0 id) as [->|Hne0].
       * injection Hg0 as <-. unfold KindOK, g. cbn [gs_decl gs_kind]. exact Hkd.
       * exact (di_kind _ H s0 g0 Hg0 Hs0).
@@ -309,7 +377,7 @@ Proof.
       * exact (di_recv _ H s0 g0 Hg0 Hs0).
     + intros s0 g0 Hg0 Hs0;rewrite nget_nset in Hg0;destruct(Nat.eqb_spec s0 id)as[->|Different].
       * injection Hg0 as <-;apply receiver_at_plain;[reflexivity|exact(Hnot Hf)].
-      * eapply receiver_at_extend;[exact(di_receiver _ H s0 g0 Hg0 Hs0)| |].
+      * first [rewrite Names | unfold gm_names; cbn [gm_dotless]; rewrite Append]. eapply receiver_at_extend;[exact(di_receiver _ H s0 g0 Hg0 Hs0)| |].
         -- intros rn n' ps rt body D NoneAt.
            destruct(di_sym _ H s0 g0 Hs0 Hg0)as(_&_&_&_&_&_&Att).
            destruct(Att ltac:(unfold is_attached;rewrite D;eauto 8))as(rn'&n''&ps'&rt'&body'&r&gr&Ed&At&Rest).
@@ -329,9 +397,8 @@ Lemma fresh_detached_spec : forall st n d asm,
   let id := ds_next st in
   let st1 := DSt (ds_mod st) (nset (ds_syms st) id (GSym id mi ("." ++ n) KMethod d None asm OSource)) (S id) (ds_pending st) in
   let m1 := ds_mod st1 in
-  let st2 := DSt (GMod (gm_path m1) (gm_names m1) (gm_detached m1 ++ [(n, id)])
-                       (gm_attached m1) (gm_aliases m1) (gm_exp_names m1)
-                       (gm_exp_detached m1) (gm_exp_aliases m1))
+  let st2 := DSt (GMod (gm_path m1) (gm_dotless m1) (gm_detached m1 ++ [(n, id)])
+                       (gm_attached m1) (gm_exp_dotless m1) (gm_exp_detached m1))
                  (ds_syms st1) (ds_next st1) (ds_pending st1) in
   DInv st2 /\ (forall d' a, Has st d' a -> Has st2 d' a) /\ HasSym st2 d asm.
 Proof.
@@ -345,7 +412,7 @@ Proof.
   assert (Hnot : ~ is_attached d).
   { intro Ha. rewrite (attached_not_filed _ Ha) in Hf. discriminate. }
   split; [|split].
-  - constructor; cbn [ds_mod ds_syms ds_next ds_pending gm_names gm_detached gm_attached gm_path gm_aliases].
+  - constructor; cbn [ds_mod ds_syms ds_next ds_pending gm_detached gm_attached gm_path gm_dotless].
     + pose proof (di_next _ H). unfold id. lia.
     + intros s Hs. rewrite nget_nset_other; [exact (di_old _ H s Hs)|]. pose proof (di_next _ H). unfold id. lia.
     + intros s Hs. rewrite nget_nset_other; [apply (di_above _ H); unfold id in *; lia | unfold id in *; lia].
@@ -374,7 +441,7 @@ Proof.
       split; [exact E1 | exact E2].
     + exact (di_pending _ H).
     + exact (di_path _ H).
-    + exact (di_aliases _ H).
+    + exact (di_dotless _ H).
     + intros s0 g0 Hg0 Hs0. rewrite nget_nset in Hg0. destruct (Nat.eqb_spec s0 id) as [->|Hne0].
       * injection Hg0 as <-. unfold KindOK, g. cbn [gs_decl gs_kind]. exact Hkd.
       * exact (di_kind _ H s0 g0 Hg0 Hs0).
@@ -500,10 +567,9 @@ Lemma fresh_attached_spec : forall st rn n ps rt body asm rid,
   let id := ds_next st in
   let st1 := DSt (ds_mod st) (nset (ds_syms st) id (GSym id mi (rn ++ "." ++ n) KMethod d (Some rid) asm OSource)) (S id) (ds_pending st) in
   let m1 := ds_mod st1 in
-  let st2 := DSt (GMod (gm_path m1) (gm_names m1) (gm_detached m1)
+  let st2 := DSt (GMod (gm_path m1) (gm_dotless m1) (gm_detached m1)
                        (gm_attached m1 ++ [((rid, n), id)])
-                       (gm_aliases m1) (gm_exp_names m1)
-                       (gm_exp_detached m1) (gm_exp_aliases m1))
+                       (gm_exp_dotless m1) (gm_exp_detached m1))
                  (ds_syms st1) (ds_next st1) (ds_pending st1) in
   DInv st2 /\ (forall d' a, HasSym st d' a -> HasSym st2 d' a) /\ HasSym st2 d asm /\
   ds_pending st2 = ds_pending st.
@@ -518,7 +584,7 @@ Proof.
   destruct (di_names _ H rn rid Hr) as [Hrle (gr & Hgr & _)].
   destruct (di_sym _ H rid gr Hrle Hgr) as (_ & Hgrm & _).
   split; [|split; [|split]].
-  - constructor; cbn [ds_mod ds_syms ds_next ds_pending gm_names gm_detached gm_attached gm_path gm_aliases].
+  - constructor; cbn [ds_mod ds_syms ds_next ds_pending gm_detached gm_attached gm_path gm_dotless].
     + pose proof (di_next _ H). unfold id. lia.
     + intros s Hs. rewrite nget_nset_other; [exact (di_old _ H s Hs)|]. pose proof (di_next _ H). unfold id. lia.
     + intros s Hs. rewrite nget_nset_other; [apply (di_above _ H); unfold id in *; lia | unfold id in *; lia].
@@ -548,7 +614,7 @@ Proof.
         exists g, rn, ps, rt, body. rewrite nget_nset_same. split; [reflexivity|]. split; [reflexivity | exact Hr].
     + exact (di_pending _ H).
     + exact (di_path _ H).
-    + exact (di_aliases _ H).
+    + exact (di_dotless _ H).
     + intros s0 g0 Hg0 Hs0. rewrite nget_nset in Hg0. destruct (Nat.eqb_spec s0 id) as [->|Hne0].
       * injection Hg0 as <-. unfold KindOK, g. cbn [gs_decl gs_kind]. reflexivity.
       * exact (di_kind _ H s0 g0 Hg0 Hs0).
@@ -591,7 +657,7 @@ Qed.
 Lemma declare_spec : forall m0 syms' next',
   declare mi path f syms0 next0 = Good (m0, syms', next') ->
   DInv (DSt m0 syms' next' []) /\
-  gm_exp_names m0 = gm_names m0 /\ gm_exp_detached m0 = gm_detached m0 /\ gm_exp_aliases m0 = [] /\
+  gm_exp_dotless m0 = gm_dotless m0 /\ gm_exp_detached m0 = gm_detached m0 /\
   (forall asm d, Leaf asm d -> A.kind_of d <> None -> HasSym (DSt m0 syms' next' []) d asm).
 Proof.
   intros m0 syms' next' Hd. unfold declare in Hd.
@@ -599,8 +665,8 @@ Proof.
   apply rbind_good in Hd as (st1 & Hw & Hd).
   apply rbind_good in Hd as (st2 & Ha & Hd).
   injection Hd as <- <- <-.
-  assert (H0 : DInv (DSt (GMod path [] [] [] [] [] [] []) syms0 next0 [])).
-  { constructor; cbn [ds_mod ds_syms ds_next ds_pending gm_names gm_detached gm_attached gm_path gm_aliases].
+  assert (H0 : DInv (DSt (GMod path [] [] [] [] []) syms0 next0 [])).
+  { constructor; cbn [ds_mod ds_syms ds_next ds_pending gm_detached gm_attached gm_path gm_dotless].
     - lia.
     - reflexivity.
     - exact Hold.
@@ -617,13 +683,13 @@ Proof.
   destruct (declare_walk_spec _ _ _ _ _ Hw (fun a d Ho => Ho) H0) as (W1 & _ & W3).
   assert (W1' : DInv (DSt (ds_mod st1) (ds_syms st1) (ds_next st1) [])) by (apply dinv_pending; [exact W1 | intros d a []]).
   destruct (declare_attached_spec _ _ _ Ha (di_pending _ W1) W1') as (A1 & A2 & A3 & A4).
-  assert (HI : DInv (DSt (GMod (gm_path (ds_mod st2)) (gm_names (ds_mod st2)) (gm_detached (ds_mod st2))
-                            (gm_attached (ds_mod st2)) (gm_aliases (ds_mod st2)) (gm_names (ds_mod st2))
-                            (gm_detached (ds_mod st2)) []) (ds_syms st2) (ds_next st2) [])).
-  { destruct A1. constructor; cbn [ds_mod ds_syms ds_next ds_pending gm_names gm_detached gm_attached gm_path gm_aliases] in *;
+  assert (HI : DInv (DSt (GMod (gm_path (ds_mod st2)) (gm_dotless (ds_mod st2)) (gm_detached (ds_mod st2))
+                            (gm_attached (ds_mod st2)) (gm_dotless (ds_mod st2))
+                            (gm_detached (ds_mod st2))) (ds_syms st2) (ds_next st2) [])).
+  { destruct A1. constructor; cbn [ds_mod ds_syms ds_next ds_pending gm_detached gm_attached gm_path gm_dotless] in *;
       try assumption.
     - intros d a []. }
-  split; [exact HI|]. split; [reflexivity|]. split; [reflexivity|]. split; [reflexivity|].
+  split; [exact HI|]. split; [reflexivity|]. split; [reflexivity|].
   intros asm d Hl Hk. destruct (W3 asm d Hl Hk) as [Hs|Hp].
   - destruct (A2 d asm Hs) as (s & g & E1 & E2 & E3 & E4). exists s, g. auto.
   - destruct (A4 d asm Hp) as (s & g & E1 & E2 & E3 & E4). exists s, g. auto.
@@ -651,27 +717,31 @@ Qed.
 Lemma sassoc_fun : forall V k (t : list (string * V)) x y, sassoc k t = Some x -> sassoc k t = Some y -> x = y.
 Proof. intros. congruence. Qed.
 
-Lemma bind_name_spec : forall mm t n s t', bind_name mm t n s = Good t' ->
+Lemma bind_name_spec : forall V (eqb : V -> V -> bool),
+  (forall x y, eqb x y = true <-> x = y) ->
+  forall mm t n s t', bind_name eqb mm t n s = Good t' ->
   forall k x, sassoc k t' = Some x <-> sassoc k t = Some x \/ (k = n /\ x = s).
 Proof.
-  intros mm t n s t' H k x. unfold bind_name in H.
+  intros V eqb Eq mm t n s t' H k x. unfold bind_name in H.
   destruct (sassoc n t) as [s'|] eqn:E.
-  - destruct (Nat.eqb_spec s s') as [<-|]; [|unfold err_in in H; discriminate].
+  - destruct (eqb s s') eqn:Es; [apply Eq in Es as <-|unfold err_in in H; discriminate].
     injection H as <-. split; [auto|]. intros [H|[-> ->]]; [exact H | exact E].
   - injection H as <-. split.
     + intro H. apply sassoc_snoc_inv in H as [H|(_ & -> & ->)]; auto.
     + intros [H|[-> ->]]; [apply sassoc_snoc_old; exact H | apply sassoc_snoc_new; exact E].
 Qed.
 
-Lemma bind_all_spec : forall mm xs t t', bind_all mm t xs = Good t' ->
+Lemma bind_all_spec : forall V (eqb : V -> V -> bool),
+  (forall x y, eqb x y = true <-> x = y) ->
+  forall mm xs t t', bind_all eqb mm t xs = Good t' ->
   forall k x, sassoc k t' = Some x <-> sassoc k t = Some x \/ sassoc k xs = Some x.
 Proof.
-  intros mm xs. induction xs as [|[n s] r IH]; intros t t' H k x.
+  intros V eqb Eq mm xs. induction xs as [|[n s] r IH]; intros t t' H k x.
   - injection H as <-. split; [auto|]. intros [H|H]; [exact H | discriminate H].
   - cbn [bind_all] in H. apply rbind_good in H as (t1 & H1 & H2).
-    pose proof (bind_name_spec _ _ _ _ _ H1) as S1. pose proof (IH _ _ H2) as S2.
+    pose proof (bind_name_spec _ _ Eq _ _ _ _ _ H1) as S1. pose proof (IH _ _ H2) as S2.
     assert (Hns : sassoc n t' = Some s) by (apply S2; left; apply S1; right; auto).
-    unfold sassoc at 3. cbn [assoc]. fold (@sassoc nat).
+    unfold sassoc at 3. cbn [assoc]. fold (@sassoc V).
     rewrite S2, S1. destruct (String.eqb_spec k n) as [->|Hne]; split.
     + intros [[H|[_ ->]]|H]; auto.
       right. f_equal. apply (sassoc_fun _ n t'); [exact Hns | apply S2; right; exact H].
@@ -680,14 +750,13 @@ Proof.
     + intros [H|H]; [left; left; exact H | right; exact H].
 Qed.
 
-Definition tbl (m : gmod) (exp : bool) (ns : A.nspace) : list (name * nat) :=
+Definition tbl (m : gmod) (exp : bool) (ns : A.nspace) : list (name * ent) :=
   match ns with
-  | A.NSName => if exp then gm_exp_names m else gm_names m
-  | A.NSDetached => if exp then gm_exp_detached m else gm_detached m
-  | A.NSAlias => if exp then gm_exp_aliases m else gm_aliases m
+  | A.NSName => if exp then gm_exp_dotless m else gm_dotless m
+  | A.NSDetached => tag_symbols (if exp then gm_exp_detached m else gm_detached m)
   end.
 
-Definition Rel := A.nspace -> name -> nat -> Prop.
+Definition Rel := A.nspace -> name -> ent -> Prop.
 
 Record Rep (m : gmod) (RE RS : Rel) : Prop := {
   rep_exp : forall ns n x, sassoc n (tbl m true ns) = Some x <-> RE ns n x;
@@ -708,15 +777,15 @@ Proof. decide equality. Defined.
 
 Definition add1 (R : Rel) ns0 n0 x0 : Rel := fun ns n x => R ns n x \/ (ns = ns0 /\ n = n0 /\ x = x0).
 
-Lemma rep_add1 : forall m m' RE RS ns0 n0 x0 mm,
+Lemma rep_add1 : forall m m' RE RS ns0 n0 x0,
   Rep m RE RS ->
-  bind_name mm (tbl m false ns0) n0 x0 = Good (tbl m' false ns0) ->
+  (forall n x, sassoc n (tbl m' false ns0) = Some x <->
+    sassoc n (tbl m false ns0) = Some x \/ (n = n0 /\ x = x0)) ->
   tbl m' true ns0 = aset String.eqb n0 x0 (tbl m true ns0) ->
   (forall ns b, ns <> ns0 -> tbl m' b ns = tbl m b ns) ->
   Rep m' (add1 RE ns0 n0 x0) (add1 RS ns0 n0 x0).
 Proof.
-  intros m m' RE RS ns0 n0 x0 mm R Hb He Ho.
-  pose proof (bind_name_spec _ _ _ _ _ Hb) as Sb.
+  intros m m' RE RS ns0 n0 x0 R Sb He Ho.
   assert (Hcons : forall x', sassoc n0 (tbl m true ns0) = Some x' -> x' = x0).
   { intros x' Hx. assert (Hs : sassoc n0 (tbl m false ns0) = Some x') by (apply (rep_scope _ _ _ R), (rep_sub _ _ _ R), (rep_exp _ _ _ R), Hx).
     apply (sassoc_fun _ n0 (tbl m' false ns0)); [apply Sb; left; exact Hs | apply Sb; right; auto]. }
@@ -739,49 +808,69 @@ Qed.
 
 Definition local_of (u : ause) : name := match u_alias u with Some (_, a) => a | None => u_name u end.
 
-Definition UseRaw (tm : gmod) (u : ause) (ns : A.nspace) (x : nat) : Prop :=
-  (u_dot u = true /\ ns = A.NSDetached /\ sassoc (u_name u) (gm_exp_detached tm) = Some x) \/
-  (u_dot u = false /\ ns = A.NSName /\ sassoc (u_name u) (gm_exp_names tm) = Some x) \/
-  (u_dot u = false /\ ns = A.NSAlias /\ sassoc (u_name u) (gm_exp_names tm) = None /\
-   sassoc (u_name u) (gm_exp_aliases tm) = Some x).
+Definition use_namespace (u : ause) := if u_dot u then A.NSDetached else A.NSName.
+
+Definition UseRaw (tm : gmod) (u : ause) (ns : A.nspace) (x : ent) : Prop :=
+  ns = use_namespace u /\ sassoc (u_name u) (tbl tm true ns) = Some x.
 
 Definition addU tm us (R : Rel) : Rel :=
   fun ns n x => R ns n x \/ exists u, In u us /\ local_of u = n /\ UseRaw tm u ns x.
 
-Lemma link_uses_spec : forall us m tm ti m' RE RS, link_uses m tm ti us = Good m' -> Rep m RE RS ->
+Lemma ent_eqb_spec : forall x y, ent_eqb x y = true <-> x = y.
+Proof.
+  intros [x|x] [y|y]; cbn [ent_eqb]; rewrite ?Nat.eqb_eq; split; congruence.
+Qed.
+
+Lemma tagged_lookup : forall n rows s,
+  sassoc n (tag_symbols rows) = Some (ESym s) <-> sassoc n rows = Some s.
+Proof. intros; rewrite sassoc_tag_symbols; destruct (sassoc n rows); cbn [option_map]; split; congruence. Qed.
+
+Lemma export_dotless_spec : forall m n x m' RE RS,
+  export_dotless m n x = Good m' -> Rep m RE RS ->
+  Rep m' (add1 RE A.NSName n x) (add1 RS A.NSName n x) /\
+  gm_path m' = gm_path m /\ gm_attached m' = gm_attached m.
+Proof.
+  intros m n x m' RE RS H R.
+  unfold export_dotless in H. apply rbind_good in H as (nm & Hb & H).
+  injection H as <-. split; [|auto].
+  eapply rep_add1; [exact R | | reflexivity |].
+  - exact (bind_name_spec _ _ ent_eqb_spec _ _ _ _ _ Hb).
+  - intros [] b Hne; [contradiction|destruct b; reflexivity].
+Qed.
+
+Lemma link_uses_spec : forall us m tm m' RE RS, link_uses m tm us = Good m' -> Rep m RE RS ->
   Rep m' (addU tm us RE) (addU tm us RS) /\ gm_path m' = gm_path m /\ gm_attached m' = gm_attached m.
 Proof.
-  induction us as [|u rest IH]; intros m tm ti m' RE RS H R.
+  induction us as [|u rest IH]; intros m tm m' RE RS H R.
   - injection H as <-. split; [|auto]. eapply rep_ext; [exact R| |];
       intros ns n x; unfold addU; split; auto; intros [H|(u & [] & _)]; exact H.
   - cbn [link_uses] in H. apply rbind_good in H as (m1 & H1 & H2).
     assert (Hstep : exists ns0 x0, Rep m1 (add1 RE ns0 (local_of u) x0) (add1 RS ns0 (local_of u) x0) /\
                       (forall ns x, UseRaw tm u ns x <-> ns = ns0 /\ x = x0) /\
                       gm_path m1 = gm_path m /\ gm_attached m1 = gm_attached m).
-    { unfold local_of. destruct (u_dot u) eqn:Ed.
-      - destruct (sassoc (u_name u) (gm_exp_detached tm)) as [s|] eqn:Es; [|unfold err_in in H1; discriminate].
+    {
+      unfold local_of. destruct (u_dot u) eqn:Ed.
+      - destruct (sassoc (u_name u) (gm_exp_detached tm)) as [s|] eqn:Es; [|discriminate].
         apply rbind_good in H1 as (dt & Hb & H1). injection H1 as <-.
-        exists A.NSDetached, s. split; [|split; [|auto]].
-        + eapply rep_add1; [exact R | exact Hb | reflexivity |]. intros [] b Hne; try reflexivity; contradiction.
-        + intros ns x. unfold UseRaw. rewrite Ed. split.
-          * intros [(_ & -> & E)|[(E & _)|(E & _)]]; try discriminate. split; congruence.
-          * intros [-> ->]. left. auto.
-      - destruct (sassoc (u_name u) (gm_exp_names tm)) as [s|] eqn:Es.
-        + apply rbind_good in H1 as (nm & Hb & H1). injection H1 as <-.
-          exists A.NSName, s. split; [|split; [|auto]].
-          * eapply rep_add1; [exact R | exact Hb | reflexivity |]. intros [] b Hne; try reflexivity; contradiction.
-          * intros ns x. unfold UseRaw. rewrite Ed, Es. split.
-            -- intros [(E & _)|[(_ & -> & E)|(_ & _ & E & _)]]; try discriminate. split; congruence.
-            -- intros [-> ->]. right. left. auto.
-        + destruct (sassoc (u_name u) (gm_exp_aliases tm)) as [s|] eqn:Ea; [|unfold err_in in H1; discriminate].
-          apply rbind_good in H1 as (al & Hb & H1). injection H1 as <-.
-          exists A.NSAlias, s. split; [|split; [|auto]].
-          * eapply rep_add1; [exact R | exact Hb | reflexivity |]. intros [] b Hne; try reflexivity; contradiction.
-          * intros ns x. unfold UseRaw. rewrite Ed, Es, Ea. split.
-            -- intros [(E & _)|[(_ & _ & E)|(_ & -> & _ & E)]]; try discriminate. split; congruence.
-            -- intros [-> ->]. right. right. auto. }
+        exists A.NSDetached, (ESym s). split; [|split; [|auto]].
+        + eapply rep_add1; [exact R | | |].
+          * intros n [x|j]; cbn [tbl with_names gm_detached].
+            -- rewrite !tagged_lookup, (bind_name_spec _ _ Nat.eqb_eq _ _ _ _ _ Hb).
+               split; intros [H|[-> E]]; [left; exact H|right; split; congruence|left; exact H|right; split; congruence].
+            -- rewrite !sassoc_tag_symbols. destruct (sassoc n dt), (sassoc n (gm_detached m)); simpl; intuition discriminate.
+          * cbn [tbl with_names gm_exp_detached]. rewrite map_aset_tags. reflexivity.
+          * intros [] b Hne; [destruct b; reflexivity|contradiction].
+        + intros ns x. unfold UseRaw, use_namespace. rewrite Ed. split.
+          * intros [-> E]. cbn [tbl] in E. rewrite sassoc_tag_symbols, Es in E. cbn [option_map] in E. split; congruence.
+          * intros [-> ->]. split; [reflexivity|]. cbn [tbl]. rewrite sassoc_tag_symbols, Es. reflexivity.
+      - destruct (sassoc (u_name u) (gm_exp_dotless tm)) as [x|] eqn:Ex; [|discriminate].
+        destruct (export_dotless_spec _ _ _ _ _ _ H1 R) as (R1 & P & At).
+        exists A.NSName, x. split; [exact R1|split; [|auto]].
+        intros ns y. unfold UseRaw, use_namespace. rewrite Ed. split.
+        + intros [-> E]. cbn [tbl] in E. split; congruence.
+        + intros [-> ->]. auto. }
     destruct Hstep as (ns0 & x0 & R1 & Hu & P1 & A1).
-    destruct (IH _ _ _ _ _ _ H2 R1) as (R2 & P2 & A2).
+    destruct (IH _ _ _ _ _ H2 R1) as (R2 & P2 & A2).
     split; [|split; congruence].
     assert (Heq : forall (R0 : Rel) ns n x, addU tm rest (add1 R0 ns0 (local_of u) x0) ns n x <-> addU tm (u :: rest) R0 ns n x).
     { intros R0 ns n x. unfold addU, add1. split.
@@ -797,7 +886,7 @@ Proof.
 Qed.
 
 Definition ImpRaw (tm : gmod) (ti : nat) (imp : aimport) : Rel := fun ns n x =>
-  (i_alias imp = Some n /\ ns = A.NSAlias /\ x = ti) \/
+  (i_alias imp = Some n /\ ns = A.NSName /\ x = EMod ti) \/
   (i_glob imp = false /\ exists u, In u (i_uses imp) /\ local_of u = n /\ UseRaw tm u ns x).
 
 Definition GlobRaw (tm : gmod) (imp : aimport) : Rel := fun ns n x =>
@@ -810,14 +899,11 @@ Lemma link_spec : forall m tm ti imp m' RE RS, link m tm ti imp = Good m' -> Rep
 Proof.
   intros m tm ti imp m' RE RS H R. unfold link in H.
   apply rbind_good in H as (m1 & H1 & H2).
-  assert (Hal : Rep m1 (fun ns n x => RE ns n x \/ (i_alias imp = Some n /\ ns = A.NSAlias /\ x = ti))
-                       (fun ns n x => RS ns n x \/ (i_alias imp = Some n /\ ns = A.NSAlias /\ x = ti)) /\
+  assert (Hal : Rep m1 (fun ns n x => RE ns n x \/ (i_alias imp = Some n /\ ns = A.NSName /\ x = EMod ti))
+                       (fun ns n x => RS ns n x \/ (i_alias imp = Some n /\ ns = A.NSName /\ x = EMod ti)) /\
                 gm_path m1 = gm_path m /\ gm_attached m1 = gm_attached m).
   { destruct (i_alias imp) as [a|] eqn:Ea.
-    - apply rbind_good in H1 as (al & Hb & H1). injection H1 as <-. split; [|auto].
-      assert (R1 := rep_add1 m (with_names m (gm_names m) (gm_detached m) al (gm_exp_names m) (gm_exp_detached m)
-                         (aset String.eqb a ti (gm_exp_aliases m))) RE RS A.NSAlias a ti m R Hb
-                         ltac:(reflexivity) ltac:(intros [] [] Hne; try reflexivity; contradiction)).
+    - destruct (export_dotless_spec _ _ _ _ _ _ H1 R) as (R1 & P & At). split; [|auto].
       eapply rep_ext; [exact R1| |]; intros ns n x; unfold add1; split;
         (intros [Hx|(E1 & E2 & E3)]; [left; exact Hx | right]); try (injection E1 as <-); subst; auto.
     - injection H1 as <-. split; [|auto]. eapply rep_ext; [exact R| |]; intros ns n x; split; auto;
@@ -825,32 +911,28 @@ Proof.
   destruct Hal as (R1 & P1 & A1).
   destruct (i_glob imp) eqn:Eg.
   - apply rbind_good in H2 as (nm & Hn & H2). apply rbind_good in H2 as (dt & Hd & H2).
-    apply rbind_good in H2 as (al & Ha & H2). injection H2 as <-.
+    injection H2 as <-.
     split; [|auto].
-    pose proof (bind_all_spec _ _ _ _ Hn) as Sn. pose proof (bind_all_spec _ _ _ _ Hd) as Sd.
-    pose proof (bind_all_spec _ _ _ _ Ha) as Sa.
+    pose proof (bind_all_spec _ _ ent_eqb_spec _ _ _ _ Hn) as Sn.
+    pose proof (bind_all_spec _ _ Nat.eqb_eq _ _ _ _ Hd) as Sd.
     constructor.
-    + intros ns n x. assert (E : tbl (with_names m1 nm dt al (gm_exp_names m1) (gm_exp_detached m1) (gm_exp_aliases m1)) true ns
+    + intros ns n x. assert (E : tbl (with_names m1 nm dt (gm_exp_dotless m1) (gm_exp_detached m1)) true ns
                                = tbl m1 true ns) by (destruct ns; reflexivity).
-      rewrite E, (rep_exp _ _ _ R1). unfold ImpRaw. rewrite Eg. split.
-      * intros [Hx|Hx]; [left; exact Hx | right; left; exact Hx].
-      * intros [Hx|[Hx|(E' & _)]]; [left; exact Hx | right; exact Hx | discriminate].
+      rewrite E, (rep_exp _ _ _ R1). unfold ImpRaw. rewrite Eg. intuition discriminate.
     + intros ns n x. unfold ImpRaw, GlobRaw. rewrite Eg.
-      assert (E : sassoc n (tbl (with_names m1 nm dt al (gm_exp_names m1) (gm_exp_detached m1) (gm_exp_aliases m1)) false ns) = Some x
-                  <-> sassoc n (tbl m1 false ns) = Some x \/ sassoc n (tbl tm true ns) = Some x)
-        by (destruct ns; [apply Sn | apply Sd | apply Sa]).
-      rewrite E, (rep_scope _ _ _ R1). split.
-      * intros [[Hx|Hx]|Hx]; [left; exact Hx | right; left; left; exact Hx | right; right; auto].
-      * intros [Hx|[[Hx|(E' & _)]|(_ & Hx)]]; [left; left; exact Hx | left; right; exact Hx | discriminate | right; exact Hx].
+      assert (E : sassoc n (tbl (with_names m1 nm dt (gm_exp_dotless m1) (gm_exp_detached m1)) false ns) = Some x
+                  <-> sassoc n (tbl m1 false ns) = Some x \/ sassoc n (tbl tm true ns) = Some x).
+      { destruct ns; [apply Sn|].
+        cbn [tbl with_names gm_detached]. destruct x as [s|j].
+        - rewrite !tagged_lookup. apply Sd.
+        - rewrite !sassoc_tag_symbols.
+          destruct (sassoc n dt), (sassoc n (gm_detached m1)), (sassoc n (gm_exp_detached tm)); simpl; intuition discriminate. }
+      rewrite E, (rep_scope _ _ _ R1). intuition congruence.
     + intros ns n x [Hx|Hx]; [|right; left; exact Hx].
       destruct (rep_sub _ _ _ R1 _ _ _ (or_introl Hx)) as [H'|H']; [left; exact H' | right; left; left; exact H'].
-  - destruct (link_uses_spec _ _ _ _ _ _ _ H2 R1) as (R2 & P2 & A2).
+  - destruct (link_uses_spec _ _ _ _ _ _ H2 R1) as (R2 & P2 & A2).
     split; [|split; congruence].
-    eapply rep_ext; [exact R2| |]; intros ns n x; unfold addU, ImpRaw, GlobRaw; rewrite Eg; split.
-    + intros [[Hx|Hx]|Hx]; [left; exact Hx | right; left; exact Hx | right; right; auto].
-    + intros [Hx|[Hx|(E' & Hx)]]; [left; left; exact Hx | left; right; exact Hx | right; exact Hx].
-    + intros [[Hx|Hx]|Hx]; [left; exact Hx | right; left; left; exact Hx | right; left; right; auto].
-    + intros [Hx|[[Hx|(E' & Hx)]|(E' & _)]]; [left; left; exact Hx | left; right; exact Hx | right; exact Hx | discriminate].
+    eapply rep_ext; [exact R2| |]; intros ns n x; unfold addU, ImpRaw, GlobRaw; rewrite Eg; intuition congruence.
 Qed.
 
 Definition links_fn := link_modules.
@@ -909,7 +991,7 @@ Proof.
     apply (rep_exp _ _ _ R).
   - intros ns n x.
     assert (E : tbl (prelude_fallback m tm) false ns = tbl m false ns ++ tbl tm true ns)
-      by (destruct ns; reflexivity).
+      by (destruct ns; cbn [tbl]; [reflexivity | apply map_app]).
     rewrite E, sassoc_app. unfold WithFallback.
     destruct (sassoc n (tbl m false ns)) as [y|] eqn:Ep.
     + split.
@@ -979,17 +1061,12 @@ Qed.
 (* 4. Loading (LoadWorld.load): the invariant                                     *)
 (* ======================================================================== *)
 
-Lemma filed_not_alias : forall d n, A.filed_name d <> Some (A.NSAlias, n).
-Proof.
-  intros d n. destruct d as [| | | | | |[| |] | |]; cbn; congruence.
-Qed.
-
 Section Load.
 
 Variable b : bundle.
 
 Definition OwnRaw (syms : nmap gsym) (i : nat) : Rel := fun ns n x =>
-  exists g, nget syms x = Some g /\ gs_mod g = i /\ A.filed_name (gs_decl g) = Some (ns, n).
+  exists s g, x = ESym s /\ nget syms s = Some g /\ gs_mod g = i /\ A.filed_name (gs_decl g) = Some (ns, n).
 
 Definition ImpsRaw (st : load_st) (am : amodule) : Rel := fun ns n x =>
   exists t imp tj tm, In (t, imp) (A.explicit_imports am) /\ In (t, tj) (ls_loaded st) /\
@@ -1118,7 +1195,7 @@ Lemma add_old_mods : forall i, i <> mi -> nget (ls_mods st') i = nget (ls_mods s
 Proof. intros i Hi. cbn [ls_mods]. apply nget_nset_other. exact Hi. Qed.
 
 Lemma add_D : DInv mi (am_file am) p (ls_syms st1) (ls_next_sym st1) (DSt m0 syms next []) /\
-  gm_exp_names m0 = gm_names m0 /\ gm_exp_detached m0 = gm_detached m0 /\ gm_exp_aliases m0 = [] /\
+  gm_exp_dotless m0 = gm_dotless m0 /\ gm_exp_detached m0 = gm_detached m0 /\
   (forall asm d, Leaf (am_file am) asm d -> A.kind_of d <> None ->
      HasSym (ls_next_sym st1) (DSt m0 syms next []) d asm).
 Proof. exact (declare_spec mi (am_file am) p (ls_syms st1) (ls_next_sym st1) (li_above _ H1) m0 syms next Hdecl). Qed.
@@ -1154,9 +1231,9 @@ Qed.
 Lemma add_own_old : forall i, i <> mi -> forall ns n x, OwnRaw syms i ns n x <-> OwnRaw (ls_syms st1) i ns n x.
 Proof.
   intros i Hi ns n x. unfold OwnRaw. split.
-  - intros (g & Hg & Em & Ef). destruct (add_syms_split _ _ Hg) as [Hg'|(_ & E)]; [|congruence].
-    exists g. auto.
-  - intros (g & Hg & Em & Ef). exists g. split; [apply add_syms_old; exact Hg | auto].
+  - intros (s & g & -> & Hg & Em & Ef). destruct (add_syms_split _ _ Hg) as [Hg'|(_ & E)]; [|congruence].
+    exists s, g. auto.
+  - intros (s & g & -> & Hg & Em & Ef). exists s, g. repeat split; auto using add_syms_old.
 Qed.
 
 Lemma add_loaded_old : forall t j, In (t, j) (ls_loaded st1) ->
@@ -1228,28 +1305,28 @@ Qed.
 (* m0's tables are the module's own declarations. *)
 Lemma add_rep0 : Rep m0 (OwnRaw syms mi) (OwnRaw syms mi).
 Proof.
-  destruct add_D as (DI & En & Ed & Ea & _).
+  destruct add_D as (DI & En & Ed & _).
   assert (Hown : forall ns n x, sassoc n (tbl m0 false ns) = Some x <-> OwnRaw syms mi ns n x).
-  { intros ns n x. unfold OwnRaw. destruct ns; cbn [tbl].
-    - split.
-      + intro Hx. destruct (di_names _ _ _ _ _ _ DI n x Hx) as [Hle (g & Hg & Hf)].
-        exists g. split; [exact Hg|]. split; [exact (proj1 (proj2 (di_sym _ _ _ _ _ _ DI x g Hle Hg)))| exact Hf].
-      + intros (g & Hg & Em & Hf). destruct (add_syms_split _ _ Hg) as [Hg'|(Hle & _)].
-        * destruct (li_syms _ H1 x g Hg') as (_ & _ & _ & q & Hq). rewrite Em in Hq.
-          exfalso. exact (add_old_ne _ _ Hq eq_refl).
-        * exact (proj1 (proj2 (proj2 (proj2 (proj2 (di_sym _ _ _ _ _ _ DI x g Hle Hg))))) n Hf).
-    - split.
-      + intro Hx. destruct (di_detached _ _ _ _ _ _ DI n x Hx) as [Hle (g & Hg & Hf)].
-        exists g. split; [exact Hg|]. split; [exact (proj1 (proj2 (di_sym _ _ _ _ _ _ DI x g Hle Hg)))| exact Hf].
-      + intros (g & Hg & Em & Hf). destruct (add_syms_split _ _ Hg) as [Hg'|(Hle & _)].
-        * destruct (li_syms _ H1 x g Hg') as (_ & _ & _ & q & Hq). rewrite Em in Hq.
-          exfalso. exact (add_old_ne _ _ Hq eq_refl).
-        * exact (proj1 (proj2 (proj2 (proj2 (proj2 (proj2 (di_sym _ _ _ _ _ _ DI x g Hle Hg)))))) n Hf).
-    - pose proof (di_aliases _ _ _ _ _ _ DI) as EA. cbn [ds_mod] in EA. rewrite EA. split; [discriminate|].
-      intros (g & _ & _ & Hf). exfalso. exact (filed_not_alias _ _ Hf). }
+  { intros ns n x. unfold OwnRaw.
+    assert (E : sassoc n (tbl m0 false ns) =
+      option_map ESym (sassoc n (match ns with A.NSName => gm_names m0 | A.NSDetached => gm_detached m0 end))).
+    { destruct ns; cbn [tbl]; [rewrite <- sassoc_tag_symbols; f_equal; exact (di_dotless _ _ _ _ _ _ DI) | apply sassoc_tag_symbols]. }
+    rewrite E. split.
+    - destruct (sassoc n (match ns with A.NSName => gm_names m0 | A.NSDetached => gm_detached m0 end)) as [s|] eqn:Ex; cbn [option_map]; [|intro Hx; discriminate Hx].
+      intro Hx; injection Hx as <-.
+      assert (D : ls_next_sym st1 <= s /\ exists g, nget syms s = Some g /\ A.filed_name (gs_decl g) = Some (ns, n)).
+      { destruct ns; [exact (di_names _ _ _ _ _ _ DI n s Ex)|exact (di_detached _ _ _ _ _ _ DI n s Ex)]. }
+      destruct D as [Hle (g & Hg & Hf)].
+      exists s, g. repeat split; auto. exact (proj1 (proj2 (di_sym _ _ _ _ _ _ DI s g Hle Hg))).
+    - intros (s & g & -> & Hg & Em & Hf).
+      destruct (add_syms_split _ _ Hg) as [Hg'|(Hle & _)].
+      + destruct (li_syms _ H1 s g Hg') as (_ & _ & _ & q & Hq). rewrite Em in Hq.
+        exfalso. exact (add_old_ne _ _ Hq eq_refl).
+      + destruct (di_sym _ _ _ _ _ _ DI s g Hle Hg) as (_ & _ & _ & _ & Fn & Fd & _).
+        cbn [ds_mod] in Fn, Fd.
+        destruct ns; [rewrite (Fn n Hf)|rewrite (Fd n Hf)]; reflexivity. }
   constructor.
-  - intros ns n x. rewrite <- Hown. destruct ns; cbn [tbl]; rewrite ?En, ?Ed, ?Ea; try reflexivity.
-    pose proof (di_aliases _ _ _ _ _ _ DI) as EA. cbn [ds_mod] in EA. rewrite EA. reflexivity.
+  - intros ns n x. rewrite <- Hown. destruct ns; cbn [tbl]; rewrite ?En, ?Ed; reflexivity.
   - exact Hown.
   - auto.
 Qed.
@@ -1323,13 +1400,14 @@ Qed.
 Lemma add_names_transfer : forall n s, sassoc n (gm_names m0) = Some s -> sassoc n (gm_names m1) = Some s.
 Proof.
   intros n s H. destruct add_rep1 as (R & _ & _).
+  apply sassoc_gm_names in H. apply sassoc_gm_names.
   apply (rep_scope _ _ _ R A.NSName). left. left.
-  exact (proj1 (rep_scope _ _ _ add_rep0 A.NSName n s) H).
+  exact (proj1 (rep_scope _ _ _ add_rep0 A.NSName n (ESym s)) H).
 Qed.
 
 Lemma add_linv : LInv st'.
 Proof.
-  destruct add_D as (DI & _ & _ & _ & Dc).
+  destruct add_D as (DI & _ & _ & Dc).
   destruct add_rep1 as (R1 & P1 & A1).
   assert (Hm1 : nget (ls_mods st') mi = Some m1) by (cbn [ls_mods]; apply nget_nset_same).
   assert (Hcase : forall q i, In (q, i) (ls_loaded st') -> (q = p /\ i = mi) \/ (In (q, i) (ls_loaded st1) /\ i <> mi)).
@@ -1368,7 +1446,7 @@ Proof.
       exists m1, p, am. rewrite Hgm. split; [apply nget_nset_same|]. split; [left; reflexivity|].
       split; [exact Hmod|]. split; [exact Oc|]. split; [exact Kd|].
       split; [intros n Hf; apply add_names_transfer; exact (Fn n Hf)|].
-      split; [intros n Hf; apply (rep_scope _ _ _ R1 A.NSDetached); left; left; exists g; auto|].
+      split; [intros n Hf; apply (proj1 (tagged_lookup n (gm_detached m1) s)); apply (rep_scope _ _ _ R1 A.NSDetached); left; left; exists s, g; auto|].
       intros rn n ps rt body Ed.
       destruct (Fa ltac:(exists rn, n, ps, rt, body; exact Ed)) as (rn' & n' & ps' & rt' & body' & r & gr & E0 & E1 & E2 & _ & E4 & E5).
       rewrite Ed in E0. injection E0 as <- <- <- <- <-.
@@ -1526,8 +1604,8 @@ Fixpoint find_mod (w : LoadWorld.world) (p : string) (l : list nat) : option gmo
   end.
 
 (* A table entry as an ExecutionModel entity: a symbol, or (an alias) a module path. *)
-Definition aent (w : LoadWorld.world) (ns : A.nspace) (x : nat) : A.ent :=
-  match ns with A.NSAlias => A.EMod (gm_path (get_mod w x)) | _ => A.ESym x end.
+Definition aent (w : LoadWorld.world) (x : ent) : A.ent :=
+  match x with ESym s => A.ESym s | EMod j => A.EMod (gm_path (get_mod w j)) end.
 
 Definition W_read (w : LoadWorld.world) (R : nat -> list nat) (F : string -> nat) : A.world :=
   A.World
@@ -1536,10 +1614,10 @@ Definition W_read (w : LoadWorld.world) (R : nat -> list nat) (F : string -> nat
               | None => None
               end)
     (fun p ns n => match find_mod w p (w_order w) with
-                   | Some m => option_map (aent w ns) (sassoc n (tbl m false ns))
+                   | Some m => option_map (aent w) (sassoc n (tbl m false ns))
                    | None => None end)
     (fun p ns n => match find_mod w p (w_order w) with
-                   | Some m => option_map (aent w ns) (sassoc n (tbl m true ns))
+                   | Some m => option_map (aent w) (sassoc n (tbl m true ns))
                    | None => None end)
     (fun r n => match nget (w_syms w) r with
                 | Some g => assoc attached_eqb (r, n) (gm_attached (get_mod w (gs_mod g)))
@@ -1607,11 +1685,11 @@ Proof.
 Qed.
 
 Lemma fin_exp : forall p i m ns n, In (p, i) (ls_loaded st) -> nget (ls_mods st) i = Some m ->
-  A.w_exp W p ns n = option_map (aent w ns) (sassoc n (tbl m true ns)).
+  A.w_exp W p ns n = option_map (aent w) (sassoc n (tbl m true ns)).
 Proof. intros p i m ns n Hi Hm. cbn [A.w_exp W W_read]. rewrite (fin_find p i m Hi Hm). reflexivity. Qed.
 
 Lemma fin_scope : forall p i m ns n, In (p, i) (ls_loaded st) -> nget (ls_mods st) i = Some m ->
-  A.w_scope W p ns n = option_map (aent w ns) (sassoc n (tbl m false ns)).
+  A.w_scope W p ns n = option_map (aent w) (sassoc n (tbl m false ns)).
 Proof. intros p i m ns n Hi Hm. cbn [A.w_scope W W_read]. rewrite (fin_find p i m Hi Hm). reflexivity. Qed.
 
 Lemma fin_decl : forall s, A.w_decl W s = match nget (ls_syms st) s with
@@ -1636,13 +1714,13 @@ Qed.
 
 Lemma fin_own : forall p i ns n s, In (p, i) (ls_loaded st) ->
   (exists d, A.w_decl W s = Some d /\ A.d_mod d = p /\ A.filed_name (A.d_ast d) = Some (ns, n)) <->
-  OwnRaw (ls_syms st) i ns n s.
+  OwnRaw (ls_syms st) i ns n (ESym s).
 Proof.
   intros p i ns n s Hi. unfold OwnRaw. rewrite fin_decl. split.
   - intros (d & Hd & Em & Ef). destruct (nget (ls_syms st) s) as [g|] eqn:Hs; [|discriminate].
-    injection Hd as <-. cbn in Em, Ef. exists g. split; [reflexivity|]. split; [|exact Ef].
+    injection Hd as <-. cbn in Em, Ef. exists s, g. split; [reflexivity|]. split; [exact Hs|]. split; [|exact Ef].
     destruct (li_syms _ _ HI s g Hs) as (_ & _ & _ & q & Hq). exact (fin_path_inj p i Hi _ q Hq Em).
-  - intros (g & Hs & Em & Ef). rewrite Hs. eexists. split; [reflexivity|]. cbn. split; [|exact Ef].
+  - intros (s' & g & E & Hs & Em & Ef). injection E as <-. rewrite Hs. eexists. split; [reflexivity|]. cbn. split; [|exact Ef].
     destruct (fin_path p i Hi) as (m & _ & Em' & Gm & Pm & _). rewrite Em, Gm. exact Pm.
 Qed.
 
@@ -1656,8 +1734,8 @@ Qed.
 
 Lemma exports_at : forall i p m am, In (p, i) (ls_loaded st) -> nget (ls_mods st) i = Some m ->
   A.module_of b p = Some am ->
-  (forall ns n x, sassoc n (tbl m true ns) = Some x -> A.Exports b W p ns n (aent w ns x)) /\
-  (forall ns n e0, A.Exports b W p ns n e0 -> exists x, sassoc n (tbl m true ns) = Some x /\ e0 = aent w ns x).
+  (forall ns n x, sassoc n (tbl m true ns) = Some x -> A.Exports b W p ns n (aent w x)) /\
+  (forall ns n e0, A.Exports b W p ns n e0 -> exists x, sassoc n (tbl m true ns) = Some x /\ e0 = aent w x).
 Proof.
   intro i. induction i as [i IH] using lt_wf_ind. intros p m am Hi Hm Hma.
   pose proof (li_tables _ _ HI p i m am Hi Hm Hma) as Rp.
@@ -1673,59 +1751,32 @@ Proof.
     - intro H. destruct (T2 ns n e0 H) as (x & Ex & ->). rewrite Ex. reflexivity. }
   split.
   - intros ns n x Hx. apply (rep_exp _ _ _ Rp) in Hx as [Ho|(t & imp & tj & tm & Hin & Htj & Htm & Hraw)].
-    + apply (fin_own p i ns n x Hi) in Ho as (d & Hd & Em & Ef).
-      assert (Hns : ns <> A.NSAlias) by (intro E; subst ns; exact (filed_not_alias _ _ Ef)).
-      replace (aent w ns x) with (A.ESym x) by (destruct ns; [reflexivity | reflexivity | contradiction]).
-      eapply A.ExOwn; [exact Hd | exact Em | exact Ef].
+    + destruct Ho as (s & g & -> & Hg & Em & Ef).
+      assert (Ho : OwnRaw (ls_syms st) i ns n (ESym s)) by (exists s, g; auto).
+      apply (fin_own p i ns n s Hi) in Ho as (d & Hd & Hmod & Hfiled).
+      eapply A.ExOwn; [exact Hd | exact Hmod | exact Hfiled].
     + destruct (Ht t imp Hin) as (j & tm' & Hj & Htm' & Teq).
       pose proof (loaded_fun _ _ _ _ _ HI Htj Hj) as <-. rewrite Htm in Htm'. injection Htm' as <-.
-      destruct Hraw as [(Ea & -> & ->)|(Eg & u & Hu & El & Hraw)].
+      destruct Hraw as [(Ea & -> & ->)|(Eg & u & Hu & El & Ens & Hraw)].
       * destruct (fin_path t tj Htj) as (tm' & _ & Etm & Gt & Pt & _). rewrite Htm in Etm. injection Etm as <-.
         cbn [aent]. rewrite Gt, Pt. eapply A.ExAlias; [exact Hma | exact Hin | exact Ea].
-      * assert (Teq' : forall ns n e0, option_map (aent w ns) (sassoc n (tbl tm true ns)) = Some e0 <-> A.Exports b W t ns n e0)
-          by (intros ns' n' e9; rewrite <- (fin_exp t tj tm ns' n' Htj Htm); apply Teq).
-        clear Teq. rename Teq' into Teq.
-        destruct Hraw as [(Ed & -> & Ex)|[(Ed & -> & Ex)|(Ed & -> & En & Ex)]].
-        -- pose proof (proj1 (Teq A.NSDetached (u_name u) (A.ESym x))) as T. cbn [tbl] in T. rewrite Ex in T.
-           specialize (T eq_refl).
-           pose proof (@A.ExUse b W p am t imp u (A.ESym x) A.NSDetached Hma Hin Eg Hu) as X.
-           rewrite Ed in X. specialize (X eq_refl (or_introl T)). unfold local_of in El. rewrite El in X. exact X.
-        -- pose proof (proj1 (Teq A.NSName (u_name u) (A.ESym x))) as T. cbn [tbl] in T. rewrite Ex in T.
-           specialize (T eq_refl).
-           pose proof (@A.ExUse b W p am t imp u (A.ESym x) A.NSName Hma Hin Eg Hu) as X.
-           rewrite Ed in X. specialize (X eq_refl (or_introl T)). unfold local_of in El. rewrite El in X. exact X.
-        -- pose proof (proj1 (Teq A.NSAlias (u_name u) (aent w A.NSAlias x))) as T. cbn [tbl] in T. rewrite Ex in T.
-           specialize (T eq_refl).
-           assert (Tn : A.w_exp W t A.NSName (u_name u) = None) by (rewrite (fin_exp t tj tm _ _ Htj Htm); cbn [tbl]; rewrite En; reflexivity).
-           pose proof (@A.ExUse b W p am t imp u (aent w A.NSAlias x) A.NSName Hma Hin Eg Hu) as X.
-           rewrite Ed in X. specialize (X eq_refl (or_intror (conj eq_refl (conj Tn T)))).
-           unfold local_of in El. rewrite El in X. exact X.
+      * unfold local_of in El. subst n.
+        eapply A.ExUse; [exact Hma|exact Hin|exact Eg|exact Hu|exact Ens|].
+        apply Teq. rewrite (fin_exp t tj tm ns (u_name u) Htj Htm), Hraw. reflexivity.
   - intros ns n e0 Hx. inversion Hx as [p' s d ns' n' Hd Em Ef | p' am' t imp u e1 ns' Hma' Hin Eg Hu Ens Hor | p' am' t imp a Hma' Hin Ea]; subst.
-    + exists s. split; [|destruct ns; [reflexivity | reflexivity | exfalso; exact (filed_not_alias _ _ Ef)]].
+    + exists (ESym s). split; [|reflexivity].
       apply (rep_exp _ _ _ Rp). left. apply (fin_own _ i ns n s Hi). exists d. auto.
     + rewrite Hma in Hma'. injection Hma' as <-.
       destruct (Ht t imp Hin) as (j & tm & Hj & Htm & Teq).
-      assert (Hraw : forall x nsx, UseRaw tm u nsx x -> sassoc (local_of u) (tbl m true nsx) = Some x).
-      { intros x nsx Hu'. apply (rep_exp _ _ _ Rp). right. exists t, imp, j, tm. split; [exact Hin|].
-        split; [exact Hj|]. split; [exact Htm|]. right. split; [exact Eg|]. exists u. auto. }
-      assert (Teq' : forall ns n e0, option_map (aent w ns) (sassoc n (tbl tm true ns)) = Some e0 <-> A.Exports b W t ns n e0)
-        by (intros ns' n' e9; rewrite <- (fin_exp t j tm ns' n' Hj Htm); apply Teq).
-      clear Teq. rename Teq' into Teq.
-      destruct (u_dot u) eqn:Ed.
-      * destruct Hor as [H|(E & _)]; [|discriminate].
-        apply Teq in H. cbn [tbl] in H. destruct (sassoc (u_name u) (gm_exp_detached tm)) as [x|] eqn:Ex; [|discriminate].
-        injection H as <-. exists x. split; [|reflexivity]. apply Hraw. left. auto.
-      * destruct Hor as [H|(_ & En & H)].
-        -- apply Teq in H. cbn [tbl] in H. destruct (sassoc (u_name u) (gm_exp_names tm)) as [x|] eqn:Ex; [|discriminate].
-           injection H as <-. exists x. split; [|reflexivity]. apply Hraw. right. left. auto.
-        -- apply Teq in H. cbn [tbl] in H. destruct (sassoc (u_name u) (gm_exp_aliases tm)) as [x|] eqn:Ex; [|discriminate].
-           injection H as <-. exists x. split; [|reflexivity]. apply Hraw. right. right.
-           split; [exact Ed|]. split; [reflexivity|]. split; [|exact Ex].
-           rewrite (fin_exp t j tm _ _ Hj Htm) in En. cbn [tbl] in En.
-           destruct (sassoc (u_name u) (gm_exp_names tm)); [discriminate | reflexivity].
+      apply Teq in Hor. rewrite (fin_exp t j tm _ _ Hj Htm) in Hor.
+      fold (use_namespace u) in Hor.
+      destruct (sassoc (u_name u) (tbl tm true (use_namespace u))) as [x|] eqn:Ex; [|discriminate].
+      injection Hor as <-. exists x. split; [|reflexivity].
+      apply (rep_exp _ _ _ Rp). right. exists t, imp, j, tm. split; [exact Hin|].
+      split; [exact Hj|]. split; [exact Htm|]. right. split; [exact Eg|]. exists u. split; [exact Hu|]. split; [reflexivity|]. split; [reflexivity|exact Ex].
     + rewrite Hma in Hma'. injection Hma' as <-.
       destruct (fin_imports p i am t imp Hi Hma (A.explicit_in_imports b am t imp Hin)) as (j & tm & Hj & _ & Htm).
-      exists j. split.
+      exists (EMod j). split.
       * apply (rep_exp _ _ _ Rp). right. exists t, imp, j, tm. split; [exact Hin|]. split; [exact Hj|].
         split; [exact Htm|]. left. auto.
       * destruct (fin_path t j Hj) as (tm' & _ & _ & Gt & Pt & _). cbn [aent]. rewrite Gt, Pt. reflexivity.
@@ -1742,7 +1793,7 @@ Qed.
 
 Lemma ordinary_scope_iff : forall p i m am ns n e0, In (p, i) (ls_loaded st) -> nget (ls_mods st) i = Some m ->
   A.module_of b p = Some am ->
-  (A.OrdinaryScope b W p ns n e0 <-> exists x, PrimaryRaw st am i ns n x /\ e0 = aent w ns x).
+  (A.OrdinaryScope b W p ns n e0 <-> exists x, PrimaryRaw st am i ns n x /\ e0 = aent w x).
 Proof.
   intros p i m am ns n e0 Hi Hm Hma.
   pose proof (li_tables _ _ HI p i m am Hi Hm Hma) as Rp.
@@ -1767,7 +1818,7 @@ Proof.
 Qed.
 
 Lemma prelude_exports_sound : forall am ns n x, PreludeRaw b st am ns n x ->
-  A.Exports b W (b_prelude b) ns n (aent w ns x).
+  A.Exports b W (b_prelude b) ns n (aent w x).
 Proof.
   intros am ns n x (_ & j & tm & Hj & Htm & Hx).
   destruct (fin_path _ j Hj) as (tm' & amt & Etm & _ & _ & Hamt).
@@ -1778,7 +1829,7 @@ Qed.
 Lemma prelude_exports_complete : forall p i am ns n e0,
   In (p, i) (ls_loaded st) -> A.module_of b p = Some am -> am_prelude am = true ->
   A.Exports b W (b_prelude b) ns n e0 ->
-  exists x, PreludeRaw b st am ns n x /\ e0 = aent w ns x.
+  exists x, PreludeRaw b st am ns n x /\ e0 = aent w x.
 Proof.
   intros p i am ns n e0 Hi Hma Hpre Hx.
   destruct (fin_imports p i am _ _ Hi Hma (A.prelude_in_imports b am Hpre)) as (j & tm & Hj & _ & Htm).
@@ -1810,7 +1861,7 @@ Proof.
       destruct (prelude_exports_complete p i am ns n e0 Hi Hma Hpre HexportWitness) as (x & Hx & ->).
       assert (Ex : sassoc n (tbl m false ns) = Some x).
       { apply (rep_scope _ _ _ Rp). right. split; [|exact Hx]. intros y Hy.
-        apply (Hnone (aent w ns y)), (proj2 (Ord _ Hi Hm Hma)). exists y. auto. }
+        apply (Hnone (aent w y)), (proj2 (Ord _ Hi Hm Hma)). exists y. auto. }
       rewrite Ex. reflexivity.
 Qed.
 
@@ -1863,10 +1914,9 @@ Proof.
       destruct (li_symfacts _ _ HI s' g' Hs') as (m2 & _ & _ & Em2 & _ & _ & _ & _ & Fn' & Fd' & Fa').
       rewrite Egm in Em1. rewrite Em' in Em2. rewrite Em in Em1, Em2. injection Em1 as <-. injection Em2 as <-.
       rewrite Ed' in Fn', Fd', Fa'. rewrite Ed in Fn, Fd, Fa.
-      destruct (A.filed_name (A.d_ast d)) as [[[| |] n]|] eqn:Ef.
+      destruct (A.filed_name (A.d_ast d)) as [[[|] n]|] eqn:Ef.
       * pose proof (Fn n eq_refl). pose proof (Fn' n eq_refl). congruence.
       * pose proof (Fd n eq_refl). pose proof (Fd' n eq_refl). congruence.
-      * exfalso. exact (filed_not_alias _ _ Ef).
       * destruct (filed_none_attached _ Ef Hk) as (rn & n & ps & rt & body & Eatt).
         destruct (Fa rn n ps rt body Eatt) as (r & _ & Er & _ & _ & Ear).
         destruct (Fa' rn n ps rt body Eatt) as (r' & _ & Er' & _ & _ & Ear').
@@ -1886,7 +1936,7 @@ Proof.
       exists (A.Decl (gm_path (get_mod w (gs_mod g))) (gs_decl g) (gs_assumes g)), rn, ps, rt, body.
       split; [rewrite fin_decl, Hs; reflexivity|]. cbn [A.d_mod A.d_ast]. split; [exact Ed|].
       unfold A.mod_of. rewrite fin_decl, Hr'. cbn [A.d_mod]. rewrite Egm. split; [reflexivity|].
-      rewrite Gm, Pm. rewrite (fin_scope q _ m _ rn Hq Em). cbn [tbl]. rewrite Er. reflexivity.
+      rewrite Gm, Pm. rewrite (fin_scope q _ m _ rn Hq Em). cbn [tbl]. apply sassoc_gm_names in Er. rewrite Er. reflexivity.
     + intros (d & rn & ps & rt & body & Hd & Ea & Em & Hsc).
       rewrite fin_decl in Hd. destruct (nget (ls_syms st) s) as [g|] eqn:Hs; [|discriminate].
       injection Hd as <-. cbn [A.d_ast A.d_mod] in Ea, Em, Hsc.
@@ -1894,7 +1944,7 @@ Proof.
       destruct (Fa rn n ps rt body Ea) as (r' & gr & Er & Hgr & Egr & Ear).
       rewrite (fin_get_mod _ _ Emm) in Hsc.
       destruct (fin_path q _ Hq) as (m' & _ & Em' & _ & Pm & _). rewrite Emm in Em'. injection Em' as <-.
-      rewrite Pm in Hsc. rewrite (fin_scope q _ m _ rn Hq Emm) in Hsc. cbn [tbl] in Hsc. rewrite Er in Hsc.
+      rewrite Pm in Hsc. rewrite (fin_scope q _ m _ rn Hq Emm) in Hsc. cbn [tbl] in Hsc. apply sassoc_gm_names in Er. rewrite Er in Hsc.
       injection Hsc as <-.
       cbn [A.w_attached W W_read w_syms w]. rewrite Hgr. rewrite Egr, (fin_get_mod _ _ Emm). exact Ear.
   - reflexivity.
@@ -1902,40 +1952,40 @@ Qed.
 
 (* ---- name resolution: the elaborator's resolve_path is the relation's ---- *)
 
-Lemma alias_loaded : forall i p m am, In (p, i) (ls_loaded st) -> nget (ls_mods st) i = Some m ->
+Definition LoadedEntry (x : ent) : Prop :=
+  match x with ESym s => exists g, nget (ls_syms st) s = Some g
+             | EMod j => exists q, In (q, j) (ls_loaded st) end.
+
+Lemma entry_loaded : forall i p m am, In (p, i) (ls_loaded st) -> nget (ls_mods st) i = Some m ->
   A.module_of b p = Some am ->
-  forall ex n x, sassoc n (tbl m ex A.NSAlias) = Some x -> exists q, In (q, x) (ls_loaded st).
+  forall ex ns n x, sassoc n (tbl m ex ns) = Some x -> LoadedEntry x.
 Proof.
-  intro i. induction i as [i IH] using lt_wf_ind. intros p m am Hi Hm Hma ex n x Hx.
+  intro i. induction i as [i IH] using lt_wf_ind. intros p m am Hi Hm Hma ex ns n x Hx.
   pose proof (li_tables _ _ HI p i m am Hi Hm Hma) as Rp.
-  assert (Hs : sassoc n (tbl m false A.NSAlias) = Some x)
+  assert (Hs : sassoc n (tbl m false ns) = Some x)
     by (destruct ex; [apply (rep_scope _ _ _ Rp), (rep_sub _ _ _ Rp), (rep_exp _ _ _ Rp); exact Hx | exact Hx]).
   apply (rep_scope _ _ _ Rp) in Hs.
-  destruct Hs as [Hs|[_ Hpre]].
-  2: {
-    destruct Hpre as (Enabled & tj & tm & Htj & Htm & Hq9).
-    destruct (fin_imports p i am _ _ Hi Hma (A.prelude_in_imports b am Enabled)) as (j & tm' & Hj & Hlt & _).
-    pose proof (loaded_fun _ _ _ _ _ HI Htj Hj) as ->.
-    destruct (fin_path _ j Hj) as (tm'' & amt & Etm & _ & _ & Hamt).
+  assert (from_import : forall t imp tj tm, In (t, imp) (A.imports_of b am) ->
+    In (t, tj) (ls_loaded st) -> nget (ls_mods st) tj = Some tm ->
+    forall ns0 k, sassoc k (tbl tm true ns0) = Some x -> LoadedEntry x).
+  { intros t imp tj tm Hin Htj Htm ns0 k Read.
+    destruct (fin_imports p i am t imp Hi Hma Hin) as (j & other & Hj & Hlt & _).
+    pose proof (loaded_fun _ _ _ _ _ HI Htj Hj) as <-.
+    destruct (fin_path t tj Htj) as (tm' & amt & Etm & _ & _ & Hamt).
     rewrite Htm in Etm. injection Etm as <-.
-    exact (IH j Hlt (b_prelude b) tm amt Hj Htm Hamt true n x Hq9).
-  }
-  destruct Hs as [(g & _ & _ & Hf)|[(t & imp & tj & tm & Hin & Htj & Htm & Hq9)|(t & imp & tj & tm & Hin & Htj & Htm & _ & Hq9)]].
-  - exfalso. exact (filed_not_alias _ _ Hf).
-  - destruct (fin_imports p i am t imp Hi Hma (A.explicit_in_imports b am t imp Hin)) as (j & tm' & Hj & Hlt & _).
-    pose proof (loaded_fun _ _ _ _ _ HI Htj Hj) as ->.
-    destruct (fin_path t j Hj) as (tm'' & amt & Etm & _ & _ & Hamt). rewrite Htm in Etm. injection Etm as <-.
-    destruct Hq9 as [(_ & _ & ->)|(_ & u & _ & _ & [(_ & E & _)|[(_ & E & _)|(_ & _ & _ & Ex)]])]; try discriminate.
-    + exists t. exact Hj.
-    + exact (IH j Hlt t tm amt Hj Htm Hamt true (u_name u) x Ex).
-  - destruct (fin_imports p i am t imp Hi Hma (A.explicit_in_imports b am t imp Hin)) as (j & tm' & Hj & Hlt & _).
-    pose proof (loaded_fun _ _ _ _ _ HI Htj Hj) as ->.
-    destruct (fin_path t j Hj) as (tm'' & amt & Etm & _ & _ & Hamt). rewrite Htm in Etm. injection Etm as <-.
-    exact (IH j Hlt t tm amt Hj Htm Hamt true n x Hq9).
+    exact (IH tj Hlt t tm amt Htj Htm Hamt true ns0 k x Read). }
+  destruct Hs as [[Ho|[Himp|Hglob]]|[_ Hpre]].
+  - destruct Ho as (s & g & -> & Hg & _). exists g. exact Hg.
+  - destruct Himp as (t & imp & tj & tm & Hin & Htj & Htm & [(Ea & Ens & ->)|(Eg & u & Hu & El & Ens & Ex)]).
+    + exists t. exact Htj.
+    + eapply from_import; [apply A.explicit_in_imports; exact Hin|exact Htj|exact Htm|exact Ex].
+  - destruct Hglob as (t & imp & tj & tm & Hin & Htj & Htm & Eg & Ex).
+    eapply from_import; [apply A.explicit_in_imports; exact Hin|exact Htj|exact Htm|exact Ex].
+  - destruct Hpre as (Enabled & tj & tm & Htj & Htm & Ex).
+    eapply from_import; [apply A.prelude_in_imports; exact Enabled|exact Htj|exact Htm|exact Ex].
 Qed.
 
-Definition conv_ent (e0 : LoadWorld.ent) : A.ent :=
-  match e0 with LoadWorld.ESym s => A.ESym s | LoadWorld.EMod j => A.EMod (gm_path (get_mod w j)) end.
+Definition conv_ent := aent w.
 
 Definition go_res (m : gmod) :=
   fix go (cur : LoadWorld.ent) (hd : string) (segs : list string) : res (option LoadWorld.ent) :=
@@ -1946,89 +1996,40 @@ Definition go_res (m : gmod) :=
         | LoadWorld.ESym _ => err_in m ("`" ++ hd ++ "` is not a module")%string
         | LoadWorld.EMod ci =>
             let cm := get_mod w ci in
-            match sassoc seg (gm_exp_names cm) with
-            | Some s => go (LoadWorld.ESym s) seg r
-            | None =>
-                match sassoc seg (gm_exp_aliases cm) with
-                | Some s => go (LoadWorld.EMod s) seg r
-                | None => err_in m ("`" ++ gm_path cm ++ "` does not export `" ++ seg ++ "`")%string
-                end
+            match sassoc seg (gm_exp_dotless cm) with
+            | Some e => go e seg r
+            | None => err_in m ("`" ++ gm_path cm ++ "` does not export `" ++ seg ++ "`")%string
             end
         end
     end.
 
 Lemma go_res_agrees : forall m segs cur hd r,
-  (match cur with LoadWorld.EMod j => exists q, In (q, j) (ls_loaded st) | _ => True end) ->
-  go_res m cur hd segs = Good r -> A.resolve_rest W (conv_ent cur) segs = option_map conv_ent r.
+  LoadedEntry cur -> go_res m cur hd segs = Good r -> A.resolve_rest W (conv_ent cur) segs = option_map conv_ent r.
 Proof.
   intros m segs. induction segs as [|seg rest IH]; intros cur hd r Hc H.
   - injection H as <-. reflexivity.
-  - cbn [go_res] in H. destruct cur as [s|j]; [unfold err_in in H; discriminate|].
+  - cbn [go_res] in H. destruct cur as [s|j]; [discriminate|].
     destruct Hc as (q & Hq). destruct (fin_path q j Hq) as (cm & amq & Ecm & Gcm & Pcm & Hamq).
-    cbn [A.resolve_rest conv_ent]. rewrite Gcm in H |- *. rewrite Pcm.
-    rewrite (fin_exp q j cm A.NSName seg Hq Ecm), (fin_exp q j cm A.NSAlias seg Hq Ecm). cbn [tbl aent].
-    destruct (sassoc seg (gm_exp_names cm)) as [s|] eqn:En.
-    + cbn [option_map]. apply (IH (LoadWorld.ESym s) seg r I H).
-    + destruct (sassoc seg (gm_exp_aliases cm)) as [k|] eqn:Ea; [|unfold err_in in H; discriminate].
-      cbn [option_map]. change (A.EMod (gm_path (get_mod w k))) with (conv_ent (LoadWorld.EMod k)).
-      apply (IH (LoadWorld.EMod k) seg r); [|exact H].
-      exact (alias_loaded j q cm amq Hq Ecm Hamq true seg k Ea).
+    cbn [A.resolve_rest conv_ent aent]. rewrite Gcm in H |- *. rewrite Pcm.
+    rewrite (fin_exp q j cm A.NSName seg Hq Ecm). cbn [tbl].
+    destruct (sassoc seg (gm_exp_dotless cm)) as [entity|] eqn:En; [|discriminate].
+    cbn [option_map]. apply (IH entity seg r); [|exact H].
+    exact (entry_loaded j q cm amq Hq Ecm Hamq true A.NSName seg entity En).
 Qed.
 
-(* Whatever the elaborator resolves a path to in a loaded module, the
-   relation's `resolve` resolves it to (and where the elaborator finds
-   nothing, so does the relation). *)
 Theorem resolve_path_agrees : forall p i m pa r, In (p, i) (ls_loaded st) -> nget (ls_mods st) i = Some m ->
   LoadWorld.resolve_path w i pa = Good r -> A.resolve W p pa = option_map conv_ent r.
 Proof.
   intros p i m pa r Hi Hm H. destruct (fin_path p i Hi) as (m' & am & Em & Gm & Pm & Hma).
   rewrite Hm in Em. injection Em as <-.
   unfold LoadWorld.resolve_path in H. rewrite Gm in H. destruct pa as [|hd rest]; [injection H as <-; reflexivity|].
-  cbn [A.resolve]. rewrite (fin_scope p i m A.NSName hd Hi Hm), (fin_scope p i m A.NSAlias hd Hi Hm). cbn [tbl aent].
-  destruct (sassoc hd (gm_names m)) as [s|] eqn:En.
-  - cbn [option_map]. change (A.ESym s) with (conv_ent (LoadWorld.ESym s)).
-    exact (go_res_agrees m rest (LoadWorld.ESym s) hd r I H).
-  - destruct (sassoc hd (gm_aliases m)) as [k|] eqn:Ea; cbn [option_map] in H |- *.
-    + change (A.EMod (gm_path (get_mod w k))) with (conv_ent (LoadWorld.EMod k)).
-      apply (go_res_agrees m rest (LoadWorld.EMod k) hd r); [|exact H].
-      exact (alias_loaded i p m am Hi Hm Hma false hd k Ea).
-    + injection H as <-. reflexivity.
+  cbn [A.resolve]. rewrite (fin_scope p i m A.NSName hd Hi Hm). cbn [tbl].
+  destruct (sassoc hd (gm_dotless m)) as [entity|] eqn:En; [|injection H as <-; reflexivity].
+  cbn [option_map]. apply go_res_agrees with (m := m) (hd := hd); [|exact H].
+  exact (entry_loaded i p m am Hi Hm Hma false A.NSName hd entity En).
 Qed.
 
 (* ---- requirements of a val/fn/method/context/functor: assume_type_syms ---- *)
-
-Lemma sym_entries : forall i p m am, In (p, i) (ls_loaded st) -> nget (ls_mods st) i = Some m ->
-  A.module_of b p = Some am ->
-  forall ex ns n x, ns <> A.NSAlias -> sassoc n (tbl m ex ns) = Some x -> exists g, nget (ls_syms st) x = Some g.
-Proof.
-  intro i. induction i as [i IH] using lt_wf_ind. intros p m am Hi Hm Hma ex ns n x Hns Hx.
-  pose proof (li_tables _ _ HI p i m am Hi Hm Hma) as Rp.
-  assert (Hs : sassoc n (tbl m false ns) = Some x)
-    by (destruct ex; [apply (rep_scope _ _ _ Rp), (rep_sub _ _ _ Rp), (rep_exp _ _ _ Rp); exact Hx | exact Hx]).
-  apply (rep_scope _ _ _ Rp) in Hs.
-  destruct Hs as [Hs|[_ Hpre]].
-  2: {
-    destruct Hpre as (Enabled & tj & tm & Htj & Htm & Hq9).
-    destruct (fin_imports p i am _ _ Hi Hma (A.prelude_in_imports b am Enabled)) as (j & tm' & Hj & Hlt & _).
-    pose proof (loaded_fun _ _ _ _ _ HI Htj Hj) as ->.
-    destruct (fin_path _ j Hj) as (tm'' & amt & Etm & _ & _ & Hamt).
-    rewrite Htm in Etm. injection Etm as <-.
-    exact (IH j Hlt (b_prelude b) tm amt Hj Htm Hamt true ns n x Hns Hq9).
-  }
-  destruct Hs as [(g & Hg & _)|[(t & imp & tj & tm & Hin & Htj & Htm & Hq9)|(t & imp & tj & tm & Hin & Htj & Htm & _ & Hq9)]].
-  - exists g. exact Hg.
-  - destruct (fin_imports p i am t imp Hi Hma (A.explicit_in_imports b am t imp Hin)) as (j & tm' & Hj & Hlt & _).
-    pose proof (loaded_fun _ _ _ _ _ HI Htj Hj) as ->.
-    destruct (fin_path t j Hj) as (tm'' & amt & Etm & _ & _ & Hamt). rewrite Htm in Etm. injection Etm as <-.
-    destruct Hq9 as [(_ & E & _)|(_ & u & _ & _ & [(_ & -> & Ex)|[(_ & -> & Ex)|(_ & E & _)]])];
-      try (exfalso; exact (Hns E)).
-    + exact (IH j Hlt t tm amt Hj Htm Hamt true A.NSDetached (u_name u) x ltac:(discriminate) Ex).
-    + exact (IH j Hlt t tm amt Hj Htm Hamt true A.NSName (u_name u) x ltac:(discriminate) Ex).
-  - destruct (fin_imports p i am t imp Hi Hma (A.explicit_in_imports b am t imp Hin)) as (j & tm' & Hj & Hlt & _).
-    pose proof (loaded_fun _ _ _ _ _ HI Htj Hj) as ->.
-    destruct (fin_path t j Hj) as (tm'' & amt & Etm & _ & _ & Hamt). rewrite Htm in Etm. injection Etm as <-.
-    exact (IH j Hlt t tm amt Hj Htm Hamt true ns n x Hns Hq9).
-Qed.
 
 Lemma find_mod_loaded : forall p cm, find_mod w p (w_order w) = Some cm ->
   exists j q am, In (q, j) (ls_loaded st) /\ nget (ls_mods st) j = Some cm /\ A.module_of b q = Some am.
@@ -2044,16 +2045,15 @@ Qed.
 
 Lemma table_esym : forall (tab : string -> A.nspace -> name -> option A.ent) ex p ns n x,
   (forall p ns n, tab p ns n = match find_mod w p (w_order w) with
-                               | Some m => option_map (aent w ns) (sassoc n (tbl m ex ns)) | None => None end) ->
+                               | Some m => option_map (aent w) (sassoc n (tbl m ex ns)) | None => None end) ->
   tab p ns n = Some (A.ESym x) -> exists g, nget (ls_syms st) x = Some g.
 Proof.
   intros tab ex p ns n x Ht H. rewrite Ht in H.
   destruct (find_mod w p (w_order w)) as [cm|] eqn:Ef; [|discriminate].
   destruct (find_mod_loaded p cm Ef) as (j & q & am & Hq & Ej & Hma).
-  destruct (sassoc n (tbl cm ex ns)) as [y|] eqn:Ey; [|discriminate]. cbn in H.
-  destruct ns; cbn in H; try discriminate; injection H as ->.
-  - exact (sym_entries j q cm am Hq Ej Hma ex A.NSName n x ltac:(discriminate) Ey).
-  - exact (sym_entries j q cm am Hq Ej Hma ex A.NSDetached n x ltac:(discriminate) Ey).
+  destruct (sassoc n (tbl cm ex ns)) as [[y|k]|] eqn:Ey; try discriminate.
+  injection H as <-.
+  exact (entry_loaded j q cm am Hq Ej Hma ex ns n (ESym y) Ey).
 Qed.
 
 Lemma resolved_loader : forall p pa x, A.resolve W p pa = Some (A.ESym x) -> exists g, nget (ls_syms st) x = Some g.
@@ -2065,8 +2065,7 @@ Proof.
     - destruct e0 as [s0|t]; [discriminate|]. right.
       destruct (A.w_exp W t A.NSName seg) as [e1|] eqn:E1.
       + destruct (IH e1 x H) as [->|X]; [exists t, A.NSName, seg; exact E1 | exact X].
-      + destruct (A.w_exp W t A.NSAlias seg) as [e1|] eqn:E2; [|discriminate].
-        destruct (IH e1 x H) as [->|X]; [exists t, A.NSAlias, seg; exact E2 | exact X]. }
+      + discriminate. }
   intros p [|hd rest] x H; cbn [A.resolve] in H; [discriminate|].
   assert (Hsc : forall ns, A.w_scope W p ns hd = Some (A.ESym x) -> exists g, nget (ls_syms st) x = Some g)
     by (intros ns E; exact (table_esym (A.w_scope W) false p ns hd x (fun _ _ _ => eq_refl) E)).
@@ -2074,8 +2073,7 @@ Proof.
     by (intros t ns seg E; exact (table_esym (A.w_exp W) true t ns seg x (fun _ _ _ => eq_refl) E)).
   destruct (A.w_scope W p A.NSName hd) as [e1|] eqn:E1.
   - destruct (Hrest rest e1 x H) as [->|(t & ns & seg & X)]; [exact (Hsc _ E1) | exact (Hex _ _ _ X)].
-  - destruct (A.w_scope W p A.NSAlias hd) as [e1|] eqn:E2; [|discriminate].
-    destruct (Hrest rest e1 x H) as [->|(t & ns & seg & X)]; [exact (Hsc _ E2) | exact (Hex _ _ _ X)].
+  - discriminate.
 Qed.
 
 (* the states elaboration reaches keep the loader's world and symbols *)

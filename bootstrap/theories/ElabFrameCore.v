@@ -521,8 +521,7 @@ Lemma rr_eq : forall W1 W2, (forall p ns n, A.w_exp W1 p ns n = A.w_exp W2 p ns 
   forall segs e, A.resolve_rest W1 e segs = A.resolve_rest W2 e segs.
 Proof.
   intros W1 W2 Hx segs. induction segs as [|seg r IH]; intros [x|t]; cbn [A.resolve_rest]; try reflexivity.
-  rewrite !Hx. destruct (A.w_exp W2 t A.NSName seg); [apply IH|].
-  destruct (A.w_exp W2 t A.NSAlias seg); [apply IH | reflexivity].
+  rewrite !Hx. destruct (A.w_exp W2 t A.NSName seg); [apply IH | reflexivity].
 Qed.
 
 Lemma rs_RF : forall w R F R' F' p pa,
@@ -531,7 +530,7 @@ Proof.
   intros w R F R' F' p [|hd r]; [reflexivity|]. unfold A.resolve_sym, A.resolve.
   change (A.w_scope (W_read w R' F')) with (A.w_scope (W_read w R F)).
   destruct (A.w_scope (W_read w R F) p A.NSName hd) as [e|];
-    [|destruct (A.w_scope (W_read w R F) p A.NSAlias hd) as [e|]; [|reflexivity]];
+    [|reflexivity];
     rewrite (rr_eq (W_read w R F) (W_read w R' F') (fun _ _ _ => eq_refl)); reflexivity.
 Qed.
 

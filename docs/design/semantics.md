@@ -233,14 +233,16 @@ aliases are deliberate, named acts. Consequence: `use x` where the exporter's
 
 **[D44] DECIDED (import collisions and qualified method calls).** From the
 designer, closing [D36]'s leftover (b). Imports may not place two
-*different* symbols under one local name:
+*different* entries under one local name:
 
 ```moss
 import "./a.moss" use .m;
 import "./b.moss" use .m;   # error: two symbols, one local name
 ```
 
-This applies to detached method names and ordinary names alike. The escape
+There are two namespaces, dotted and dotless. Detached methods occupy the
+dotted namespace. Dotless entries can denote declarations or module aliases,
+and the same collision rule applies to both kinds of entry. The escape
 hatches are module aliases (`import "./b.moss" as b;`) and renaming in the
 use list (`use .m as .m1` — the dot is part of a detached name's spelling
 and the rename keeps it). A detached method reached through a module alias
@@ -5178,8 +5180,9 @@ the bundle excludes `gcstring.moss` no longer applies.
 
 The implicit prelude is a fallback scope. A module's own declarations and
 all of its explicit imports, including explicit glob imports, take precedence
-over it in each namespace (ordinary names, detached methods, and module
-aliases). Explicit imports retain D44's collision rule: two different symbols
+over it in each namespace (dotless entries and detached methods). For example,
+a local module alias can shadow an implicit prelude function with the same
+dotless name. Explicit imports retain D44's collision rule: two different entries
 under the same local name are errors, as are conflicting local declarations
 and explicit imports. Import order does not choose a winner.
 

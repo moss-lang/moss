@@ -82,6 +82,7 @@ functor Boot: Std -> Compiler {
   bind prog::ent_ns = int_list();
   bind prog::ent_name = int_list();
   bind prog::ent_to = int_list();
+  bind prog::ent_is_module = int_list();
   bind prog::ent_pub = int_list();
   bind prog::ent_head = int_list();
   bind prog::ent_link = int_list();

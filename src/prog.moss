@@ -29,11 +29,10 @@ assume Std {
   fn sk_method(): Int { 7 }
   fn sk_functor(): Int { 8 }
 
-  # Namespaces. A plain name, a detached method name (the `.m` namespace,
-  # keyed without the dot), and a module alias.
+  # Namespaces. Dotless names can refer to symbols or modules. Detached
+  # method names are keyed without the dot.
   fn ns_name(): Int { 0 }
   fn ns_detached(): Int { 1 }
-  fn ns_alias(): Int { 2 }
 
   # Stable one-character error codes in the compiler's diagnostic protocol.
   # Reports also name the symbol that broke the rule.
@@ -76,11 +75,12 @@ assume Std {
   val sym_param: IntList;
   val sym_origin: IntList;
 
-  # Scope entries: (module, namespace, name, target, exported).
+  # Scope entries: (module, namespace, name, target, target is module, exported).
   val ent_mod: IntList;
   val ent_ns: IntList;
   val ent_name: IntList;
   val ent_to: IntList;
+  val ent_is_module: IntList;
   val ent_pub: IntList;
 
   # An index over those entries, keyed by name. Every lookup is by name,
@@ -264,7 +264,7 @@ assume Std {
     ent_head, ent_link,
     sym_mod, sym_name, sym_kind, sym_decl, sym_recv, sym_asm, sym_nasm,
     sym_param, sym_origin,
-    ent_mod, ent_ns, ent_name, ent_to, ent_pub,
+    ent_mod, ent_ns, ent_name, ent_to, ent_is_module, ent_pub,
     att_mod, att_recv, att_name, att_sym,
     err_code, err_mod, err_name, err_start, err_end, err_expected, err_related, location;
 
@@ -547,22 +547,15 @@ assume Std {
 
     # Scope entries.
 
+    # Symbol-only scope lookup for callers that need a declaration.
     fn lookup(m: Int, ns: Int, name: Int): Int {
       let e = find_entry(m, ns, name, false);
       if ast::is_some(e) {
-        ent_to.get(e)
-      } else {
-        ast::none()
+        if ent_is_module.get(e) == 0 {
+          return ent_to.get(e);
+        }
       }
-    }
-
-    fn export_of(m: Int, ns: Int, name: Int): Int {
-      let e = find_entry(m, ns, name, true);
-      if ast::is_some(e) {
-        ent_to.get(e)
-      } else {
-        ast::none()
-      }
+      ast::none()
     }
 
     # The entry for this key, walking only the entries that share the
@@ -591,7 +584,7 @@ assume Std {
 
     # One row, and its place in the by-name chain. Every insert goes
     # through here, so the index cannot drift from the entries.
-    fn push_entry(m: Int, ns: Int, name: Int, to: Int, pub: Int) {
+    fn push_entry(m: Int, ns: Int, name: Int, to: Int, is_module: Int, pub: Int) {
       while ent_head.length() <= name {
         ent_head.push(ast::none());
       }
@@ -600,16 +593,18 @@ assume Std {
       ent_ns.push(ns);
       ent_name.push(name);
       ent_to.push(to);
+      ent_is_module.push(is_module);
       ent_pub.push(pub);
       ent_link.push(ent_head.get(name));
       ent_head.set(name, row);
     }
 
-    # D44: one local name may not refer to two different symbols.
-    fn bind_entry(m: Int, ns: Int, name: Int, to: Int, pub: Int) {
+    # D44: one local name may not refer to two different entities.
+    fn bind_entry(m: Int, ns: Int, name: Int, to: Int, is_module: Int, pub: Int) {
       let entry = find_entry(m, ns, name, false);
       if ast::is_some(entry) {
-        if ent_to.get(entry) != to {
+        let same = if ent_is_module.get(entry) == is_module { ent_to.get(entry) == to } else { false };
+        if !same {
           error(e_collide(), m, name);
         } else if pub == 1 {
           # A named import re-exports an existing glob-imported binding
@@ -618,7 +613,7 @@ assume Std {
         }
         return ();
       }
-      push_entry(m, ns, name, to, pub);
+      push_entry(m, ns, name, to, is_module, pub);
     }
 
     # Symbols.
@@ -736,7 +731,7 @@ assume Std {
         error_related(e_dup(), m, name, ast::source_start(node), ast::source_end(node), sym_decl.get(previous));
         return ();
       }
-      push_entry(m, ns, name, sym, 1);
+      push_entry(m, ns, name, sym, 0, 1);
     }
 
     fn declare(m: Int) {
@@ -772,11 +767,10 @@ assume Std {
       }
     }
 
-    # Wire one import into scope. `glob` also covers the implicit prelude
-    # import, which has no declaration of its own.
+    # Wire one explicit import into scope.
     fn link(m: Int, target: Int, alias: Int, glob: Int, uses: Int, nuses: Int) {
       if ast::is_some(alias) {
-        bind_entry(m, ns_alias(), alias, target, 1);
+        bind_entry(m, ns_name(), alias, target, 1, 1);
       }
       if glob == 1 {
         var i = 0;
@@ -784,7 +778,7 @@ assume Std {
           if ent_mod.get(i) == target {
             if ent_pub.get(i) == 1 {
               # A glob does not re-export what it brings in (D9).
-              bind_entry(m, ent_ns.get(i), ent_name.get(i), ent_to.get(i), 0);
+              bind_entry(m, ent_ns.get(i), ent_name.get(i), ent_to.get(i), ent_is_module.get(i), 0);
             }
           }
           i = i + 1;
@@ -799,25 +793,12 @@ assume Std {
         if !ast::is_some(local) {
           local = name;
         }
-        if dotted == 1 {
-          let sym = export_of(target, ns_detached(), name);
-          if ast::is_some(sym) {
-            bind_entry(m, ns_detached(), local, sym, 1);
-          } else {
-            error(e_export(), m, name);
-          }
+        let ns = if dotted == 1 { ns_detached() } else { ns_name() };
+        let entry = find_entry(target, ns, name, true);
+        if ast::is_some(entry) {
+          bind_entry(m, ns, local, ent_to.get(entry), ent_is_module.get(entry), 1);
         } else {
-          let sym = export_of(target, ns_name(), name);
-          if ast::is_some(sym) {
-            bind_entry(m, ns_name(), local, sym, 1);
-          } else {
-            let sub = export_of(target, ns_alias(), name);
-            if ast::is_some(sub) {
-              bind_entry(m, ns_alias(), local, sub, 1);
-            } else {
-              error(e_export(), m, name);
-            }
-          }
+          error(e_export(), m, name);
         }
         i = i + 1;
       }
@@ -833,8 +814,8 @@ assume Std {
           if ent_pub.get(i) == 1 {
             let ns = ent_ns.get(i);
             let name = ent_name.get(i);
-            if !ast::is_some(lookup(m, ns, name)) {
-              push_entry(m, ns, name, ent_to.get(i), 0);
+            if !ast::is_some(find_entry(m, ns, name, false)) {
+              push_entry(m, ns, name, ent_to.get(i), ent_is_module.get(i), 0);
             }
           }
         }
@@ -851,66 +832,60 @@ assume Std {
     # diagnostic's look at code it is not compiling (codegen's `uses_of`).
     fn resolve_quietly(m: Int, p: Int): Int { resolve_path_in(m, p, false) }
 
-    fn resolve_path_in(m: Int, p: Int, report: Bool): Int {
-      var cur = lookup(m, ns_name(), ast::path_at(p, 0));
-      var is_mod = false;
-      if !ast::is_some(cur) {
-        cur = lookup(m, ns_alias(), ast::path_at(p, 0));
-        is_mod = true;
-      }
-      if !ast::is_some(cur) {
+    # Walk the dotless prefix to a scope entry, stopping before the final
+    # detached method name when resolving a qualified method.
+    fn resolve_entry(m: Int, p: Int, len: Int, report: Bool): Int {
+      var entry = find_entry(m, ns_name(), ast::path_at(p, 0), false);
+      if !ast::is_some(entry) {
         return ast::none();
       }
       var i = 1;
-      while i < ast::path_len(p) {
-        if !is_mod {
+      while i < len {
+        if ent_is_module.get(entry) == 0 {
           if report {
             error(e_module(), m, ast::path_at(p, i - 1));
           }
           return ast::none();
         }
         let name = ast::path_at(p, i);
-        let next = export_of(cur, ns_name(), name);
-        if ast::is_some(next) {
-          cur = next;
-          is_mod = false;
-        } else {
-          let sub = export_of(cur, ns_alias(), name);
-          if !ast::is_some(sub) {
-            if report {
-              error(e_export(), m, name);
-            }
-            return ast::none();
+        entry = find_entry(ent_to.get(entry), ns_name(), name, true);
+        if !ast::is_some(entry) {
+          if report {
+            error(e_export(), m, name);
           }
-          cur = sub;
-          is_mod = true;
+          return ast::none();
         }
         i = i + 1;
       }
-      if is_mod {
-        return ast::none();
+      entry
+    }
+
+    fn resolve_path_in(m: Int, p: Int, report: Bool): Int {
+      let entry = resolve_entry(m, p, ast::path_len(p), report);
+      if ast::is_some(entry) {
+        if ent_is_module.get(entry) == 0 {
+          return ent_to.get(entry);
+        }
       }
-      cur
+      ast::none()
     }
 
     # `m` in scope, or `mod::m` through an alias.
     fn resolve_detached(m: Int, p: Int): Int {
-      if ast::path_len(p) == 1 {
+      let len = ast::path_len(p);
+      if len == 1 {
         return lookup(m, ns_detached(), ast::path_at(p, 0));
       }
-      var here = lookup(m, ns_alias(), ast::path_at(p, 0));
-      var i = 1;
-      while i < ast::path_len(p) - 1 {
-        if !ast::is_some(here) {
-          return ast::none();
+      let here = resolve_entry(m, p, len - 1, false);
+      if ast::is_some(here) {
+        if ent_is_module.get(here) == 1 {
+          let entry = find_entry(ent_to.get(here), ns_detached(), ast::path_last(p), true);
+          if ast::is_some(entry) {
+            return ent_to.get(entry);
+          }
         }
-        here = export_of(here, ns_alias(), ast::path_at(p, i));
-        i = i + 1;
       }
-      if !ast::is_some(here) {
-        return ast::none();
-      }
-      export_of(here, ns_detached(), ast::path_last(p))
+      ast::none()
     }
 
     fn starts_with(p: String, prefix: String): Bool {

@@ -501,9 +501,7 @@ Proof.
   destruct H as [p s dd ns n Hd Hm Hf | p m t imp u e ns Hm Hin Hg Hu Hns Hor | p m t imp a Hm Hin Ha].
   - eapply AE.ExOwn; [exact Hd | exact Hm | exact Hf].
   - eapply AE.ExUse; [exact Hm | exact Hin | exact Hg | exact Hu | exact Hns |].
-    destruct Hor as [H1|(Hd & Hn & H2)];
-      [left; exact (exports_ctx b t ns (Audit.Input.u_name u) e H1)
-      |right; exact (conj Hd (conj Hn (exports_ctx b t AE.NSAlias (Audit.Input.u_name u) e H2)))].
+    exact (exports_ctx b t ns (Audit.Input.u_name u) e Hor).
   - eapply AE.ExAlias; [exact Hm | exact Hin | exact Ha].
 Defined.
 
@@ -518,14 +516,13 @@ Lemma resolve_rest_ctx : forall e segs, AE.resolve_rest W e segs = AE.resolve_re
 Proof.
   intros e segs. revert e. induction segs as [|seg r IH]; intro e; [reflexivity|].
   destruct e as [s|t]; cbn [AE.resolve_rest AE.w_exp]; [reflexivity|].
-  destruct (ex t AE.NSName seg); [apply IH|]. destruct (ex t AE.NSAlias seg); [apply IH|reflexivity].
+  destruct (ex t AE.NSName seg); [apply IH|reflexivity].
 Qed.
 
 Lemma resolve_sym_ctx : forall p pa, AE.resolve_sym W p pa = AE.resolve_sym W' p pa.
 Proof.
   intros p [|hd r]; [reflexivity|]. unfold AE.resolve_sym, AE.resolve. cbn [AE.w_scope].
-  destruct (sc p AE.NSName hd) as [e|]; [rewrite resolve_rest_ctx; reflexivity|].
-  destruct (sc p AE.NSAlias hd) as [e|]; [rewrite resolve_rest_ctx; reflexivity|reflexivity].
+  destruct (sc p AE.NSName hd) as [e|]; [rewrite resolve_rest_ctx; reflexivity|reflexivity].
 Qed.
 
 Lemma spec_types_ctx : forall p sp t, AE.SpecTypes W p sp t -> AE.SpecTypes W' p sp t.

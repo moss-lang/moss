@@ -439,7 +439,7 @@ assume Std {
         intern::put(prog::ent_name.get(i));
         tab();
         let to = prog::ent_to.get(i);
-        if prog::ent_ns.get(i).eq(prog::ns_alias()) {
+        if prog::ent_is_module.get(i).eq(one) {
           print(prog::module_path(to));
           tab();
           putchar(char::star);
@@ -489,7 +489,7 @@ def test_collect_scopes__scopes_match_the_bootstrap():
         rows = [list(line.split("\t")) for line in out.splitlines()]
         assert all(not row[0].startswith("!") for row in rows), f"{entry}: collect error: {out}"
         assert all(len(row) == 5 for row in rows), f"{entry}: a malformed row"
-        assert all(row[1] in ["0", "1", "2", "@"] for row in rows), f"{entry}"
+        assert all(row[1] in ["0", "1", "@"] for row in rows), f"{entry}"
         assert any(row[0].endswith(entry) for row in rows), f"{entry}: no rows for the entry"
         assert any(row[0].endswith("lib/prelude.moss") for row in rows), f"{entry}: no prelude"
 

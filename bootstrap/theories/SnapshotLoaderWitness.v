@@ -117,9 +117,6 @@ Proof.
     { eapply LoadImport; eauto using explicit_in_imports. }
     eapply ExUse; eauto.
     + rewrite <- (Agree p Reach); exact Module.
-    + destruct Source as [Source|[Dot [Absent Source]]].
-      * left. exact (IH _ _ _ _ Source Target).
-      * right. split; [exact Dot|]. split; [exact Absent|]. exact (IH _ _ _ _ Source Target).
   - eapply ExAlias; eauto. rewrite <- (Agree p Reach); exact Module.
 Qed.
 

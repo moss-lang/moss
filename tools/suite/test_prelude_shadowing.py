@@ -229,3 +229,60 @@ fn main() {}
 
 def test_reference_base_requires_an_explicit_import():
     rejects([("main.moss", "assume ReferenceBase { fn main() {} }\n")], "!B ")
+
+
+def test_module_alias_shadows_prelude_declaration():
+    accepts(
+        [
+            ("ops.moss", "fn go() {}\n"),
+            ("main.moss", 'import "./ops.moss" as float;\nfn main() { float::go(); }\n'),
+        ],
+        "",
+    )
+
+
+def test_local_declaration_shadows_prelude_module_alias():
+    for call, code in [("putchar(char::newline)", "!D "), ("let n = chars::a.char::code()", "?K ")]:
+        main = f"""import "base.moss" use ReferenceBase;
+import "char.moss" as chars;
+fn char() {{}}
+assume ReferenceBase {{ fn main() {{ bind StdBase; {call}; }} }}
+"""
+        rejects([("main.moss", main)], code)
+
+
+def test_reexported_alias_and_detached_name_share_a_spelling():
+    accepts(
+        [
+            ("ops.moss", "fn go() {}\n"),
+            ("exports.moss", 'import "./ops.moss" as ops;\nfn .ops();\n'),
+            (
+                "main.moss",
+                'import "./exports.moss" use ops as renamed, .ops;\nfn main() { renamed::go(); }\n',
+            ),
+        ],
+        "",
+    )
+
+
+def test_module_aliases_conflict_with_ordinary_declarations():
+    rejects(
+        [
+            ("ops.moss", "fn go() {}\n"),
+            ("main.moss", 'import "./ops.moss" as same;\nfn same() {}\nfn main() {}\n'),
+        ],
+        "!E ",
+    )
+
+
+def test_explicit_globs_enforce_dotless_collisions_in_both_orders():
+    imported = ['import "./names.moss" use *;', 'import "./aliases.moss" use *;']
+    for declarations in (imported, list(reversed(imported))):
+        rejects(
+            [
+                ("names.moss", "fn same() {}\n"),
+                ("aliases.moss", 'import "./names.moss" as same;\n'),
+                ("main.moss", "\n".join([*declarations, "fn main() {}", ""])),
+            ],
+            "!E ",
+        )

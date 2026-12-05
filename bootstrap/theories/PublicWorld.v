@@ -11,9 +11,9 @@ Module A := AuditBase.Semantics.Elaboration.
 Module M := ExecutionModel.Elaboration.
 
 Definition namespace_of (ns : M.nspace) : A.nspace :=
-  match ns with M.NSName => A.NSName | M.NSDetached => A.NSDetached | M.NSAlias => A.NSAlias end.
+  match ns with M.NSName => A.NSName | M.NSDetached => A.NSDetached end.
 Definition implementation_namespace (ns : A.nspace) : M.nspace :=
-  match ns with A.NSName => M.NSName | A.NSDetached => M.NSDetached | A.NSAlias => M.NSAlias end.
+  match ns with A.NSName => M.NSName | A.NSDetached => M.NSDetached end.
 Definition declaration_of (d : M.decl) : A.decl :=
   A.Decl (M.d_mod d) (M.d_ast d) (M.d_assumes d).
 Definition implementation_declaration (d : A.decl) : M.decl :=
@@ -102,7 +102,7 @@ Proof.
   cbn [A.resolve_rest M.resolve_rest world_of implementation_namespace entity_of A.w_exp].
   destruct (M.w_exp W module M.NSName name) as [found|] eqn:Name.
   - apply IH.
-  - destruct (M.w_exp W module M.NSAlias name) as [found|] eqn:Alias; [apply IH|reflexivity].
+  - reflexivity.
 Qed.
 
 Theorem resolve_of : forall W module path,
@@ -112,8 +112,7 @@ Proof.
   cbn [A.resolve M.resolve world_of implementation_namespace A.w_scope].
   destruct (M.w_scope W module M.NSName name) as [found|] eqn:Name.
   - apply resolve_rest_of.
-  - destruct (M.w_scope W module M.NSAlias name) as [found|] eqn:Alias;
-      [apply resolve_rest_of|reflexivity].
+  - reflexivity.
 Qed.
 
 Theorem load_world_resolves : forall bundle w requirements,

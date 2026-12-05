@@ -86,7 +86,6 @@ Proof.
       apply String.eqb_eq in E. injection H as <-. auto.
     + destruct H as [_ [-> ->]]. reflexivity.
   - split; [discriminate|intros [H _];discriminate].
-  - split; [discriminate|intros [H _];discriminate].
 Qed.
 Lemma no_platform_symbols : forall lib,
   In lib ["wasm";"bool";"wasip1";"wasistd"] -> forall ns n symbol,

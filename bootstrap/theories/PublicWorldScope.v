@@ -65,31 +65,13 @@ Proof.
     + exact Module.
     + change (A.filed_name (M.d_ast declaration) = Some (namespace_of ns,name)).
       rewrite filed_name_of, Filed; reflexivity.
-  - destruct entity as [symbol|module_path]; cbn [namespace_of entity_of].
-    + eapply A.ExUse with (m:=module) (t:=target) (imp:=import) (u:=use) (ns:=namespace_of ns) (e:=A.ESym symbol).
-      * exact Module.
-      * exact Imported.
-      * exact NotGlob.
-      * exact Used.
-      * rewrite Namespace. destruct (Audit.Input.u_dot use); reflexivity.
-      * destruct Export as [Direct|[Plain [Absent Indirect]]].
-        -- left. exact (IH target ns (Audit.Input.u_name use) (M.ESym symbol) Direct).
-        -- right. split; [exact Plain|]. split.
-           ++ change (option_map entity_of (M.w_exp W target M.NSName (Audit.Input.u_name use)) = None).
-              rewrite Absent; reflexivity.
-           ++ exact (IH target M.NSAlias (Audit.Input.u_name use) (M.ESym symbol) Indirect).
-    + eapply A.ExUse with (m:=module) (t:=target) (imp:=import) (u:=use) (ns:=namespace_of ns) (e:=A.EMod module_path).
-      * exact Module.
-      * exact Imported.
-      * exact NotGlob.
-      * exact Used.
-      * rewrite Namespace. destruct (Audit.Input.u_dot use); reflexivity.
-      * destruct Export as [Direct|[Plain [Absent Indirect]]].
-        -- left. exact (IH target ns (Audit.Input.u_name use) (M.EMod module_path) Direct).
-        -- right. split; [exact Plain|]. split.
-           ++ change (option_map entity_of (M.w_exp W target M.NSName (Audit.Input.u_name use)) = None).
-              rewrite Absent; reflexivity.
-           ++ exact (IH target M.NSAlias (Audit.Input.u_name use) (M.EMod module_path) Indirect).
+  - eapply A.ExUse with (m:=module) (t:=target) (imp:=import) (u:=use).
+    + exact Module.
+    + exact Imported.
+    + exact NotGlob.
+    + exact Used.
+    + rewrite Namespace. destruct (Audit.Input.u_dot use); reflexivity.
+    + exact (IH target ns (Audit.Input.u_name use) entity Export).
   - eapply A.ExAlias; eassumption.
 Qed.
 
@@ -107,31 +89,13 @@ Proof.
     + exact Raw.
     + exact Module.
     + rewrite implementation_filed_name, Filed; reflexivity.
-  - destruct entity as [symbol|module_path]; cbn [implementation_namespace implementation_entity].
-    + eapply M.ExUse with (m:=module) (t:=target) (imp:=import) (u:=use) (ns:=implementation_namespace ns) (e:=M.ESym symbol).
-      * exact Module.
-      * exact Imported.
-      * exact NotGlob.
-      * exact Used.
-      * rewrite Namespace. destruct (Audit.Input.u_dot use); reflexivity.
-      * destruct Export as [Direct|[Plain [Absent Indirect]]].
-        -- left. exact (IH target ns (Audit.Input.u_name use) (A.ESym symbol) Direct).
-        -- right. split; [exact Plain|]. split.
-           ++ change (option_map entity_of (M.w_exp W target M.NSName (Audit.Input.u_name use)) = None) in Absent.
-              destruct (M.w_exp W target M.NSName (Audit.Input.u_name use)); [discriminate|reflexivity].
-           ++ exact (IH target A.NSAlias (Audit.Input.u_name use) (A.ESym symbol) Indirect).
-    + eapply M.ExUse with (m:=module) (t:=target) (imp:=import) (u:=use) (ns:=implementation_namespace ns) (e:=M.EMod module_path).
-      * exact Module.
-      * exact Imported.
-      * exact NotGlob.
-      * exact Used.
-      * rewrite Namespace. destruct (Audit.Input.u_dot use); reflexivity.
-      * destruct Export as [Direct|[Plain [Absent Indirect]]].
-        -- left. exact (IH target ns (Audit.Input.u_name use) (A.EMod module_path) Direct).
-        -- right. split; [exact Plain|]. split.
-           ++ change (option_map entity_of (M.w_exp W target M.NSName (Audit.Input.u_name use)) = None) in Absent.
-              destruct (M.w_exp W target M.NSName (Audit.Input.u_name use)); [discriminate|reflexivity].
-           ++ exact (IH target A.NSAlias (Audit.Input.u_name use) (A.EMod module_path) Indirect).
+  - eapply M.ExUse with (m:=module) (t:=target) (imp:=import) (u:=use).
+    + exact Module.
+    + exact Imported.
+    + exact NotGlob.
+    + exact Used.
+    + rewrite Namespace. destruct (Audit.Input.u_dot use); reflexivity.
+    + exact (IH target ns (Audit.Input.u_name use) entity Export).
   - eapply M.ExAlias; eassumption.
 Qed.
 

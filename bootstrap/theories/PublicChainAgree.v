@@ -38,7 +38,6 @@ Proof.
     exists d, n', ps, rt, body. split; [exact D|exact Ast].
   - subst e. cbn in Ens'. subst ns.
     destruct (u_dot u) eqn:Dot; [|discriminate].
-    destruct Ex as [Ex|[Df _]]; [|congruence].
     exact (exports_detached _ _ _ _ Ex eq_refl m eq_refl).
   - discriminate.
 Qed.
