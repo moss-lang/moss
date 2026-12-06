@@ -12,11 +12,12 @@ stated. Theorem names refer to `bootstrap/theories/`.
 
 ## 1. Safety
 
-An accepted program never goes wrong: no run of an admissible program ends
-in `Wrong`.
+A well-typed bundle elaborates in the same source world. Once an elaboration
+of a loaded, well-typed bundle links in that world, no run on a compatible
+interface ends in `Wrong`.
 
 - Stated as `Audit.Public.CORRECT.safety` in [`Audit.v`](../../bootstrap/theories/Audit.v).
-- Proved as `public_safety` (`PublicEntry.v`), which `assumptions/Certificate.v`
+- Proved as `typed_program_safety` (`PublicEntry.v`), which `assumptions/Certificate.v`
   checks has exactly the type of `CORRECT.safety` and assumes only the
   kernel's primitives.
 

@@ -4986,6 +4986,31 @@ End Translation.
 
 Unset Implicit Arguments.
 
+Definition FunctionTypedAt (W : world) (f : nat) : Prop :=
+  forall d receiver n parameters annotation body,
+    w_decl W f = Some d -> d_ast d = ADFn receiver n parameters annotation (Some body) ->
+    NoDup (map fst parameters) /\
+    exists plan, TypesFunction W f d receiver n (map fst parameters) body plan.
+
+Definition ConstantTyped (W : world) (d : decl) (annotation : aty) (initial : aexpr) : Prop :=
+  exists plan, TypesConstantInitializer W d annotation initial plan.
+
+Definition SourceMain (b : bundle) (W : world) (main : nat) : Prop :=
+  w_scope W (b_entry b) NSName "main"%string = Some (ESym main) /\
+  exists d n rt body, w_decl W main = Some d /\ d_ast d = ADFn RPlain n [] rt (Some body).
+
+(* Source typing checks body plans and leaves runtime numbering and code
+   tables to elaboration. The executable function checker enforces
+   the syntactic distinctness condition in FunctionTypedAt. *)
+Record SourceTyped (b : bundle) (W : world) : Prop := {
+  source_world : WorldOf b W;
+  source_main : exists main, SourceMain b W main;
+  source_language_items : LangItemsFormed W;
+  source_assumptions : AssumesComplete W;
+  source_functions : forall s, FunctionTypedAt W s;
+  source_declarations : forall s, DeclFormsWith W (ConstantTyped W) s
+}.
+
 Definition FunctionPlanAt (W : world) (P : program) (resolve : nat -> nat) (f : nat) : Prop :=
   forall d receiver n parameters annotation body,
     w_decl W f = Some d -> d_ast d = ADFn receiver n parameters annotation (Some body) ->
@@ -5187,12 +5212,25 @@ Module PublicFor (Pf : PLATFORM) (Host : HOST_FOR Pf).
       observe (Reference.run_main fuel (runtime program initial)
         (program_main program) (program_environment program) (interface, initial)) = Some result.
 
+  (* A typed bundle elaborates in its source world. For a loaded bundle,
+     any elaboration linked in that world is safe on a compatible interface. *)
+  Definition TypeSafety (prelude : file_path) : Prop :=
+    (forall bundle world, Elaboration.SourceTyped bundle world ->
+      exists program, Elaboration.ElaboratesIn bundle world program) /\
+    forall source entry bundle world program interface initial,
+      Loader.Bundled (source_read source) "/" (path_text prelude) (path_text entry) bundle ->
+      Elaboration.SourceTyped bundle world ->
+      Elaboration.ElaboratesIn bundle world program ->
+      Link.Linked world program ->
+      Compatible program interface ->
+      forall code final, ~ Runs program interface initial (Result (Wrong code) final).
+
   (* The five public obligations for an implementation. Completeness covers builds
      for this platform and permits the implementation's own fresh symbols.
      Compatibility with the default interface follows from building;
      other compatible interfaces are covered by the same run/safety claims.
-     Safety concerns Builds and Runs themselves; executable safety follows
-     by combining it with build_sound and run_sound. *)
+     Safety connects source typing to elaboration and linked programs to
+     Runs. Executable safety also uses build_sound and run_sound. *)
   Module Type CORRECT.
     Parameter prelude : file_path.
     Parameter build : source -> file_path -> option program.
@@ -5219,11 +5257,7 @@ Module PublicFor (Pf : PLATFORM) (Host : HOST_FOR Pf).
       forall result, Runs program interface initial result ->
         exists fuel, run program interface initial fuel = Some result.
 
-    Axiom safety : forall program interface initial,
-      Admissible prelude program ->
-      Compatible program interface ->
-      forall code final,
-        ~ Runs program interface initial (Result (Wrong code) final).
+    Axiom safety : TypeSafety prelude.
   End CORRECT.
 End PublicFor.
 

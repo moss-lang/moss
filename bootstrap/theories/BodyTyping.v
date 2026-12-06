@@ -542,12 +542,20 @@ Definition renumber_body_frame (F : frame) (slots : list (name * nat)) : frame :
 Definition SameLocalNames (F : frame) (slots : list (name * nat)) : Prop :=
   forall n, Named F n <-> slook n slots <> None.
 
+(* Reserving parameter slots can add names to an otherwise valid typing frame. *)
+Definition LocalNamesCovered (F : frame) (slots : list (name * nat)) : Prop :=
+  forall n, Named F n -> slook n slots <> None.
+
+Lemma same_local_names_covered : forall F slots,
+  SameLocalNames F slots -> LocalNamesCovered F slots.
+Proof. intros F slots Names n NamedBefore. exact (proj1 (Names n) NamedBefore). Qed.
+
 Local Lemma renumbered_named : forall F slots n,
-  SameLocalNames F slots -> Named F n -> Named (renumber_body_frame F slots) n.
-Proof. intros F slots n Names NamedBefore. exact (proj1 (Names n) NamedBefore). Qed.
+  LocalNamesCovered F slots -> Named F n -> Named (renumber_body_frame F slots) n.
+Proof. intros F slots n Names NamedBefore. exact (Names n NamedBefore). Qed.
 
 Lemma field_pattern_renumber : forall W F fields source plan slots,
-  TypesFieldPatterns W F fields source plan -> SameLocalNames F slots ->
+  TypesFieldPatterns W F fields source plan -> LocalNamesCovered F slots ->
   TypesFieldPatterns W (renumber_body_frame F slots) fields source plan.
 Proof.
   intros W F fields source plan slots Typed Names. induction Typed;
@@ -555,7 +563,7 @@ Proof.
 Qed.
 
 Lemma pattern_renumber : forall W F st source plan slots,
-  TypesPattern W F st source plan -> SameLocalNames F slots ->
+  TypesPattern W F st source plan -> LocalNamesCovered F slots ->
   TypesPattern W (renumber_body_frame F slots) st source plan.
 Proof.
   intros W F st source plan slots Typed Names. destruct Typed;
@@ -599,7 +607,7 @@ Proof. exact (fun _ _ _ _ _ _ _ Typed => Typed). Qed.
 Local Lemma lambda_header_renumber : forall W F C ps ann body signature this layout
     (provider : lambda_body_descriptor block_plan) result slots,
   TypesLambdaHeader W F C ps ann body signature this layout provider result ->
-  SameLocalNames F slots ->
+  LocalNamesCovered F slots ->
   TypesLambdaHeader W (renumber_body_frame F slots) C ps ann body signature this layout provider result.
 Proof.
   intros W F C ps ann body signature this layout provider result slots Typed Names.
@@ -611,45 +619,45 @@ Proof.
 Qed.
 
 Local Lemma binding_plan_keeps_names : forall W F C item plan result F' made slots,
-  TypesBindItem W F C item plan result F' made -> SameLocalNames F slots -> SameLocalNames F' slots.
+  TypesBindItem W F C item plan result F' made -> LocalNamesCovered F slots -> LocalNamesCovered F' slots.
 Proof.
   intros W F C item plan result F' made slots Typed Names.
-  unfold SameLocalNames, Named in *. now rewrite (binding_plan_numbering _ _ _ _ _ _ _ _ Typed).
+  unfold LocalNamesCovered, Named in *. now rewrite (binding_plan_numbering _ _ _ _ _ _ _ _ Typed).
 Qed.
 
 Local Lemma bind_plans_keep_names : forall W F C items plans result F' made slots,
-  TypesBindItems W F C items plans result F' made -> SameLocalNames F slots -> SameLocalNames F' slots.
+  TypesBindItems W F C items plans result F' made -> LocalNamesCovered F slots -> LocalNamesCovered F' slots.
 Proof.
   intros W F C items plans result F' made slots Typed Names.
-  unfold SameLocalNames, Named in *. now rewrite (bind_plans_numbering _ _ _ _ _ _ _ _ Typed).
+  unfold LocalNamesCovered, Named in *. now rewrite (bind_plans_numbering _ _ _ _ _ _ _ _ Typed).
 Qed.
 
 Theorem body_typing_renumber : forall W,
   (forall F C e expected plan t, TypesExpr W F C e expected plan t ->
-    forall slots, SameLocalNames F slots -> TypesExpr W (renumber_body_frame F slots) C e expected plan t) /\
+    forall slots, LocalNamesCovered F slots -> TypesExpr W (renumber_body_frame F slots) C e expected plan t) /\
   (forall F C block expected plan t, TypesBlkE W F C block expected plan t ->
-    forall slots, SameLocalNames F slots -> TypesBlkE W (renumber_body_frame F slots) C block expected plan t) /\
+    forall slots, LocalNamesCovered F slots -> TypesBlkE W (renumber_body_frame F slots) C block expected plan t) /\
   (forall F C statements tail expected plan t made, TypesBlk W F C statements tail expected plan t made ->
-    forall slots, SameLocalNames F slots ->
+    forall slots, LocalNamesCovered F slots ->
     TypesBlk W (renumber_body_frame F slots) C statements tail expected plan t made) /\
   (forall F C args types plans, TypesArgs W F C args types plans ->
-    forall slots, SameLocalNames F slots -> TypesArgs W (renumber_body_frame F slots) C args types plans) /\
+    forall slots, LocalNamesCovered F slots -> TypesArgs W (renumber_body_frame F slots) C args types plans) /\
   (forall F C condition plan, TypesCond W F C condition plan ->
-    forall slots, SameLocalNames F slots -> TypesCond W (renumber_body_frame F slots) C condition plan) /\
+    forall slots, LocalNamesCovered F slots -> TypesCond W (renumber_body_frame F slots) C condition plan) /\
   (forall F C branch expected plan t, TypesBranch W F C branch expected plan t ->
-    forall slots, SameLocalNames F slots -> TypesBranch W (renumber_body_frame F slots) C branch expected plan t) /\
+    forall slots, LocalNamesCovered F slots -> TypesBranch W (renumber_body_frame F slots) C branch expected plan t) /\
   (forall F C given exp fields plans, TypesRecordFields W F C given exp fields plans ->
-    forall slots, SameLocalNames F slots -> TypesRecordFields W (renumber_body_frame F slots) C given exp fields plans) /\
+    forall slots, LocalNamesCovered F slots -> TypesRecordFields W (renumber_body_frame F slots) C given exp fields plans) /\
   (forall F C st arms exp plans t, TypesArms W F C st arms exp plans t ->
-    forall slots, SameLocalNames F slots -> TypesArms W (renumber_body_frame F slots) C st arms exp plans t) /\
+    forall slots, LocalNamesCovered F slots -> TypesArms W (renumber_body_frame F slots) C st arms exp plans t) /\
   (forall F C st arms exp plans covered catch t, TypesArmList W F C st arms exp plans covered catch t ->
-    forall slots, SameLocalNames F slots ->
+    forall slots, LocalNamesCovered F slots ->
       TypesArmList W (renumber_body_frame F slots) C st arms exp plans covered catch t) /\
   (forall F C items plans result F' made, TypesBindItems W F C items plans result F' made ->
-    forall slots, SameLocalNames F slots ->
+    forall slots, LocalNamesCovered F slots ->
       TypesBindItems W (renumber_body_frame F slots) C items plans result (renumber_body_frame F' slots) made) /\
   (forall F C item plan result F' made, TypesBindItem W F C item plan result F' made ->
-    forall slots, SameLocalNames F slots ->
+    forall slots, LocalNamesCovered F slots ->
       TypesBindItem W (renumber_body_frame F slots) C item plan result (renumber_body_frame F' slots) made).
 Proof.
   intros W. apply body_typing_ind; intros;

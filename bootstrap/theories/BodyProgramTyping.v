@@ -122,7 +122,7 @@ Proof.
   unfold TypesFunction in *. cbn [function_context function_needs function_receiver function_signature
     function_layout function_body function_result function_parameters renumber_body_frame] in *.
   destruct Typed as (Formal & Receiver & Signature & Module & Return & This & Loop & Fresh & Applying & Pins & Body).
-  pose proof (proj1 (proj2 (body_typing_renumber W)) _ _ _ _ _ _ Body slots Names) as Body'.
+  pose proof (proj1 (proj2 (body_typing_renumber W)) _ _ _ _ _ _ Body slots (same_local_names_covered _ _ Names)) as Body'.
   repeat first [assumption|split].
 Qed.
 
@@ -134,6 +134,6 @@ Proof.
   intros W d annotation initial F plan declared actual slots Typed Names.
   unfold TypesConstantInitializer in *. cbn [constant_layout constant_body constant_declared constant_actual renumber_body_frame] in *.
   destruct Typed as (Assumes & TypeRead & Body & Fits & Module & Return & This & Loop & Fresh & Applying & Pins).
-  pose proof (proj1 (body_typing_renumber W) _ _ _ _ _ _ Body slots Names) as Body'.
+  pose proof (proj1 (body_typing_renumber W) _ _ _ _ _ _ Body slots (same_local_names_covered _ _ Names)) as Body'.
   repeat first [assumption|split].
 Qed.

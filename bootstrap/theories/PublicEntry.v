@@ -10,7 +10,7 @@ From NM Require Import Audit PublicTypeRead PublicValueTyping PublicLocalsTyping
   PublicSafety PublicContextFacts PublicCallRealize PublicTagCheck PublicPrimitiveSafety PublicBoolTyping
   PublicCopyApply PublicFamilyStep PublicPlatformApply PublicLinkResults.
 From NM Require PublicFormation PublicWorldFormation PublicFamilySig PublicChainCore PublicChainNew PublicChainFwd PublicLinkMerges PublicFamilyCoherent PublicFamilyLink PublicChainSigs PublicChainRealize PublicFamilyCopy.
-From NM Require BodyProgramTyping PublicMerge PublicSubstFacts.
+From NM Require BodyProgramTyping ElaborationExistence PublicMerge PublicSubstFacts.
 Import Audit.Input AuditBase.Semantics ListNotations.
 Module A := AuditBase.Semantics.Elaboration.
 Local Open Scope string_scope.
@@ -791,12 +791,33 @@ Proof.
     (ex_intro _ bundle Wo) CIF LR CA PA).
 Qed.
 
-(* AuditBase.Public's CORRECT.safety, for every prelude, with no hypotheses. *)
+(* Safety for programs obtained through the public build relation. *)
 Theorem public_safety : forall prelude program interface initial,
   M.Admissible prelude program ->
   M.Compatible program interface ->
   forall code final,
     ~ M.Runs program interface initial (M.Result (M.Wrong code) final).
 Proof. exact safety_obligations. Qed.
+
+Theorem typed_program_safety : forall prelude, M.TypeSafety prelude.
+Proof.
+  intro prelude. split.
+  - exact ElaborationExistence.typing_elaborates.
+  - intros source entry bundle W P interface initial Bundled Typed Elaborated Linked Compatible.
+    apply (public_safety prelude P interface initial); [|exact Compatible].
+    exists source, entry, bundle, W. split; [exact Bundled|now split].
+Qed.
+
+(* The source-level contract also implies safety in the previous formulation. *)
+Theorem admissible_safety_from_type_safety : forall prelude,
+  M.TypeSafety prelude ->
+  forall P interface initial, M.Admissible prelude P -> M.Compatible P interface ->
+    forall code final, ~ M.Runs P interface initial (M.Result (M.Wrong code) final).
+Proof.
+  intros prelude [_ Safe] P interface initial
+    (source & entry & bundle & W & Bundled & Elaborated & Linked) Compatible.
+  apply (Safe source entry bundle W P interface initial Bundled); try assumption.
+  eapply ElaborationExistence.elaboration_implies_typing. exact Elaborated.
+Qed.
 
 End EntrySafety.

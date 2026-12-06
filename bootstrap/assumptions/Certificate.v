@@ -7,7 +7,7 @@ From NM Require Import Audit.
 From NM Require AuditBase.
 From NM Require Import BaseFacts.
 From NM Require Parse Sx EaBase CodeTable EaCallSound EaCopyNeedSound EaLinkBindingSound EaCtx EaBlockSound EaBreaksSound EaCallExpressionSound EaConstructSound EaDefinedCallSound EaDeclarationSound EaDecideSound EaFamilyComplete EaFamilySound EaFamilyUseSound EaFunctionAssemblySound EaFunctionSound EaMatchSound EaMain EaRecSound EaWorldSound EaContextTableSound MossX BootstrapBuild BootstrapSound BootstrapRun BaseHost InterpreterFuel.
-From NM Require BootstrapVerified EaBodyAssembly.
+From NM Require BootstrapVerified EaBodyAssembly ElaborationExistence.
 From NM Require RuntimeRenaming InterpreterRenaming BaseRenaming BaseHostRenaming BaseHostExecutionRenaming.
 
 From NM Require PublicModelExamples PublicBuildExample
@@ -63,11 +63,8 @@ Module PublicLinkMergesI := PublicLinkMerges.LinkMerges PublicClosureExample.Pri
 Module PublicEntryTop := PublicEntry.EntrySafety BaseHost.Concrete PublicPublic.
 Module PublicSiteErasure := PublicPrimitiveSites.ReferenceSites BaseHost.Concrete PublicPublic.
 
-(* public_safety is CORRECT.safety, the statement Audit.v gives, for the
-   same Public instance: the statement below is read off CORRECT's
-   `safety` (abstracted over its `prelude`), not written out again, so
-   changing public_safety's statement alone, or Audit.v's alone, fails
-   here. *)
+(* Check the source-to-execution theorem against Audit.v's CORRECT.safety
+   for the same public instance, abstracted over the configured prelude. *)
 Module SafetyIsCorrect (C : PublicPublic.CORRECT).
 Definition statement : Prop.
 Proof.
@@ -76,10 +73,10 @@ Proof.
 Defined.
 Goal True.
   let s := eval cbv beta delta [statement] in statement in
-  let t := type of PublicEntryTop.public_safety in
+  let t := type of PublicEntryTop.typed_program_safety in
   constr_eq s t; exact I.
 Qed.
-Definition public_safety_is_safety : statement := PublicEntryTop.public_safety.
+Definition typed_program_safety_is_safety : statement := PublicEntryTop.typed_program_safety.
 End SafetyIsCorrect.
 
 (* Read-set pruning of Audit programs (ProgramPrune.v) keeps behaviour:
@@ -371,6 +368,9 @@ Definition certificate_roots : list {T : Type & T} := [
   root (@PublicEntryTop.safety_public);
   root (@PublicEntryTop.safety_obligations);
   root (@PublicEntryTop.public_safety);
+  root (@ElaborationExistence.typing_elaborates);
+  root (@PublicEntryTop.typed_program_safety);
+  root (@PublicEntryTop.admissible_safety_from_type_safety);
   root (@PublicEntryTop.handles_formed);
   root (@NM.PublicWorldFormation.mentions_typed_of);
   root (@NM.PublicFamilySig.family_sig_ok_readoff);
