@@ -176,7 +176,7 @@ Local Lemma resolve_absolute_root_independent : forall root other prelude import
   L.resolve root prelude importer path = L.resolve other prelude importer path.
 Proof.
   intros root other prelude importer path Prelude Importer.
-  unfold L.resolve. destruct (L.is_abs path || String.eqb (L.first_segment path) "." ||
+  unfold L.resolve. destruct (String.eqb (L.first_segment path) "." ||
     String.eqb (L.first_segment path) "..")%bool;
     unfold L.normalize; destruct (L.is_abs path); rewrite ?Prelude, ?Importer; reflexivity.
 Qed.

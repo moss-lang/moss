@@ -20,7 +20,7 @@ Local Open Scope string_scope.
 
 %start <checked afile> file
 
-%type <aimport> import_decl
+%type <checked aimport> import_decl
 %type <name> alias dot_alias
 %type <bool * list ause> uses
 %type <ause> use_item
@@ -96,7 +96,7 @@ Local Open Scope string_scope.
 %type <option (checked aexpr)> maybe(alternative) maybe(value_initializer)
 %type <option parens> maybe(arguments)
 %type <option (list name)> maybe(listed_names)
-%type <list aimport> many(import_decl)
+%type <list (checked aimport)> many(import_decl)
 %type <list (checked adecl)> many(decl)
 %type <list (form -> form)> many(suffix)
 %type <list (checked (list (spec * option aexpr)))> many(bind)
@@ -133,12 +133,15 @@ nonempty_items(X):
 | x = X COMMA xs = items(X) { x :: xs }
 
 file:
-| is = many(import_decl) ds = many(decl) EOF { check_map (AFile is) (check_list ds) }
+| is = many(import_decl) ds = many(decl) EOF
+  { let! imports := check_list is in check_map (AFile imports) (check_list ds) }
 
 import_decl:
 | IMPORT s = STRING a = maybe(alias) u = maybe(uses) SEMI
   { let '(glob, us) := match u with Some u => u | None => (false, []) end in
-    AImport (Syntax.string_value (Syntax.tx s)) a glob us }
+    let path := Syntax.string_value (Syntax.tx s) in
+    if String.prefix "/" path then Invalid "import paths must be relative" (Syntax.toff s)
+    else Checked (AImport path a glob us) }
 
 alias:
 | AS n = NAME { Syntax.tx n }

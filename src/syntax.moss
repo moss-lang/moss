@@ -1763,20 +1763,28 @@ assume Std {
 
     fn parse_import(): Int {
       let start = tstart.read();
+      let before = errs.read();
       let node = parse_import_inner();
+      # Recovery must not send a rejected path to the loader.
+      if errs.read() != before {
+        return ast::located(ast::node0(ast::k_d_bad()), start, previous_end.read());
+      }
       ast::located(node, start, previous_end.read())
     }
 
     fn parse_import_inner(): Int {
       var text = lexer::src.slice(0, 0);
       if here(tk_str()) {
-        if lexer::src.get(tstart.read()) != char::quote { fail(); }
+        if lexer::src.get(tstart.read()) != char::quote { fail_expected(tk_str()); }
         # The token's span covers the quotes; the path is inside them.
         let s = tstart.read() + 1;
         text = lexer::src.slice(s, tend.read() - s - 1);
+        if text.length() > 0 {
+          if text.get(0) == char::slash { fail_expected(tk_str()); }
+        }
         advance();
       } else {
-        fail();
+        fail_expected(tk_str());
       }
       var alias = ast::none();
       if accept(tk_as()) {

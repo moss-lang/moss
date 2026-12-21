@@ -83,7 +83,8 @@ assume Std {
     if token == tk_bind() { return "`bind`"; }
     if token == tk_in() { return "`in`"; }
     if token == tk_name() { return "an identifier"; }
-    if token == tk_str() { return "a string literal"; }
+    # Only an import requires a string token.
+    if token == tk_str() { return "a quoted relative import path"; }
     return "a different token";
   }
 

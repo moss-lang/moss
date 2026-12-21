@@ -84,12 +84,12 @@ Definition first_segment (p : string) : string :=
   | [] => ""
   end.
 
-(* Loader.resolve (D64): `.`/`..`-relative and absolute paths are the
-   importer's; any other names a file of the library, the prelude's
-   directory *)
+(* Loader.resolve (D64): import paths are relative by syntax. A first
+   segment of `.` or `..` selects the importer's directory; other paths
+   start in the library, the prelude's directory. *)
 Definition resolve (root prelude importer p : string) : string :=
   let first := first_segment p in
-  if is_abs p || String.eqb first "." || String.eqb first ".." then normalize root (Some importer) p
+  if String.eqb first "." || String.eqb first ".." then normalize root (Some importer) p
   else normalize root (Some prelude) p.
 
 (* The directory prefix, including its final slash, preserves relative

@@ -907,17 +907,11 @@ assume Std {
     }
 
     # Where an import points (D64). A path whose first segment is `.` or
-    # `..` is relative to the importing file, as is an absolute one; any
-    # other names a file in the standard library, which is the prelude's
-    # directory. Without a prelude there is no library to look in.
+    # `..` is relative to the importing file. Other paths start in the
+    # prelude's directory. Without a prelude there is no library to look in.
     fn resolve(base: String, rel: String): String {
       if pinfo.length() == 0 {
         return canon(base, rel);
-      }
-      if rel.length() > 0 {
-        if rel.get(0) == char::slash {
-          return canon(base, rel);
-        }
       }
       var len = 0;
       while len < rel.length() {

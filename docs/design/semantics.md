@@ -1831,14 +1831,13 @@ symlink would not do, because the compiler sees one preopened directory
 under WASI. The driver already knows where the library is: it finds the
 prelude, beside the entry file or installed, to pass it as argument zero
 (not beside the entry file any more: see the amendment below).
-So an import path whose first segment is `.` or `..` keeps its meaning,
-and any other path is relative to the prelude's directory: `import
-"wasi.moss"` is the library's `wasi.moss` from any file. Absolute paths
-are unchanged. Identity is still the canonical path ([D56]), so a library
-file reached both ways is one module. Every existing import already began
-with `./` or `../`, so nothing changed meaning. A run without a prelude
-(only test harnesses do that) has no library, and reads bare paths the
-old way.
+Import paths must be relative. The parser rejects a leading `/`. A first
+segment of `.` or `..` selects the importing file's directory. Other paths
+start in the prelude's directory, so `import "wasi.moss"` names the
+library's `wasi.moss` from any file. Identity is still the canonical path
+([D56]), so a library file reached both ways is one module. A run without
+a prelude (only test harnesses do that) has no library and resolves bare
+paths relative to the importing file.
 
 *Amended (November 2026), DECIDED by the designer: the library is the
 compiler's own.* The driver no longer looks for a prelude

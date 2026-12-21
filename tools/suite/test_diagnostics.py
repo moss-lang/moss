@@ -66,6 +66,15 @@ def test_syntax_errors_in_multiple_modules_keep_their_own_locations():
     assert "3 | \n  | ^\n" in got, f"{got}"
 
 
+def test_absolute_import_is_rejected_at_the_quoted_path():
+    directory = sources([("main.moss", 'import "/lib/int.moss" as ints;\nfn main() {}\n')])
+    entry = f"{directory}/main.moss"
+    got = report(entry)
+    assert got.startswith("error: invalid syntax: expected a quoted relative import path"), got
+    assert f"{entry}:1:8" in got, got
+    assert got.count("error:") == 1, got
+
+
 def test_unreadable_imports_report_the_missing_path_without_a_fake_excerpt():
     dir = sources([("main.moss", 'import "./absent.moss" as absent;\n')])
     got = report(f"{dir}/main.moss")

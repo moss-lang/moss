@@ -158,6 +158,13 @@ def test_hello_world():
     assert oracle_run(entry, [], prelude=reference_example_prelude()) == expected
 
 
+def test_errors__absolute_import_paths():
+    for path in ("/lib/int.moss", "//lib/int.moss", "/"):
+        entry = source(f'import "{path}" as ints;\nfn main() {{}}')
+        report, _ = refused(entry, "import paths must be relative")
+        assert report == f"!G {entry}\n", report
+
+
 # `test_run.TestExamples` is `examples.rs`.
 # A name nobody declared is a *scope* error.
 
