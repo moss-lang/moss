@@ -36,9 +36,6 @@ End Syntax.
 (* Part I.3  The module loader                                               *)
 (* ######################################################################## *)
 
-(* The loader (py/bundle.py; collect.Loader's normalize, resolve and
-   wants_prelude, moved verbatim from Parse.v), and `Bundled`, what a
-   bundle loaded from a file system `read` must be. *)
 Module Loader.
 Import Stdlib.Strings.Byte.
 Import Input.
@@ -78,19 +75,8 @@ Definition normalize (root : string) (base : option string) (p : string) : strin
   | ps => String.concat "/" ps
   end.
 
-Definition first_segment (p : string) : string :=
-  match split_bytes "/"%byte (list_byte_of_string p) [] with
-  | s :: _ => string_of_list_byte s
-  | [] => ""
-  end.
-
-(* Loader.resolve (D64): import paths are relative by syntax. A first
-   segment of `.` or `..` selects the importer's directory; other paths
-   start in the library, the prelude's directory. *)
-Definition resolve (root prelude importer p : string) : string :=
-  let first := first_segment p in
-  if String.eqb first "." || String.eqb first ".." then normalize root (Some importer) p
-  else normalize root (Some prelude) p.
+Definition targets (p : string) (f : afile) :=
+  map (normalize "/" (Some p)) (file_paths f).
 
 (* The directory prefix, including its final slash, preserves relative
    paths as well as absolute ones. Disabling the auto-prelude retains
@@ -105,31 +91,135 @@ Definition directory (p : string) : string := substring 0 (directory_cut p 0 0) 
 Definition library_dir (prelude : string) : option string :=
   if String.eqb prelude "" then Some "lib/" else Some (directory prelude).
 
-Definition parent_str (p : string) : string :=
-  "/" ++ String.concat "/" (removelast (segs p)).
+Definition prelude_path (root p : string) :=
+  if String.eqb p "" then "" else normalize root None p.
+Definition roots (p e : string) := if String.eqb p "" then [e] else [p; e].
 
-Definition wants_prelude (prelude p : string) : bool :=
-  negb (String.eqb p prelude) && negb (String.prefix (parent_str prelude ++ "/") p).
+(* Visit both roots in order. Only file directives extend the work list. *)
+Inductive Collect (read : string -> option string) :
+    list string -> list string -> list amodule -> list amodule -> Prop :=
+| Done seen acc : Collect read [] seen acc (rev acc)
+| Seen p todo seen acc ms :
+    existsb (String.eqb p) seen = true ->
+    Collect read todo seen acc ms -> Collect read (p :: todo) seen acc ms
+| Fresh p todo seen acc ms text f :
+    existsb (String.eqb p) seen = false ->
+    read p = Some text -> Syntax.Derives (list_byte_of_string text) f ->
+    Collect read (app (targets p f) todo) (p :: seen) (AModule p false [] f :: acc) ms ->
+    Collect read (p :: todo) seen acc ms.
 
+(* Track both namespaces and the paths denoted by module aliases. A
+   declaration blocks an outer alias even though it has no module path.
+   World formation assigns symbol identities and checks collisions. *)
+Definition names := list ((bool * name) * option string).
+Fixpoint declared (d : adecl) : names :=
+  match d with
+  | ADAssume _ ds => flat_map declared ds
+  | ADType x | ADAlias x _ | ADTag x _ _ _ | ADBareTag x | ADVal x _ _
+  | ADFn RPlain x _ _ _ | ADCtx x _ | ADFunctor x _ _ _ _ => [((false,x), None)]
+  | ADFn RDetached x _ _ _ => [((true,x), None)]
+  | ADFn (RAttached _) _ _ _ _ => []
+  end.
+Definition lookup (env : names) (dot : bool) (x : string) :=
+  find (fun '((d,y),_) => Bool.eqb dot d && String.eqb x y) env.
+Definition prepared := list (amodule * names).
+Definition at_path (ms : prepared) (p : string) :=
+  find (fun kv => String.eqb (am_path (fst kv)) p) ms.
+Definition exports (ms : prepared) (p : string) : names :=
+  match at_path ms p with Some (_, env) => env | None => [] end.
+Fixpoint follow (ms : prepared) (env : names) (prefix : path) : option string :=
+  match prefix with
+  | [] => None
+  | x :: rest =>
+      match lookup env false x with
+      | Some (_, Some p) => match rest with [] => Some p | _ => follow ms (exports ms p) rest end
+      | _ => None
+      end
+  end.
 
-(* `Bundled read root prelude entry b`: the bundle b is what loading
-   `entry` with `prelude` means.  Its entry and prelude are the given
-   paths, normalized against the working directory `root`; it has each
-   module once, the entry among them; and each module is a file that
-   `read` gives, whose bytes derive an AST f (Syntax.Derives), and the
-   module holds exactly f, whether it wants the prelude,
-   and its imports resolved (D64); and every module it imports, and the
-   prelude if it wants it, is in the bundle too. *)
+Definition links := list (string * scope_op).
+Definition result (A : Type) := (A + string)%type.
+Fixpoint selections (ms : prepared) (ds : list directive) (env pub : names)
+    : result (links * names) :=
+  match ds with
+  | [] => inl ([], pub)
+  | ImportFile _ _ :: rest => selections ms rest env pub
+  | UseFrom prefix item :: rest =>
+      match follow ms env prefix with
+      | None => inr ("expected a module in use: " ++ String.concat "::" prefix)
+      | Some p =>
+          let src := exports ms p in
+          let next := fun op local public =>
+            match selections ms rest local public with
+            | inr msg => inr msg
+            | inl (ls, out) => inl ((p, op) :: ls, out)
+            end in
+          match item with
+          | None => next OpenAll (app src env) pub
+          | Some u =>
+            match lookup src (u_dot u) (u_name u) with
+            | None => inr (String.concat "::" prefix ++ " does not export " ++
+                          (if u_dot u then "." else "") ++ u_name u)
+            | Some (_, v) =>
+              let x := match u_alias u with Some (_, y) => y | None => u_name u end in
+              let kv := ((u_dot u, x), v) in
+              next (Pick u) (kv :: env) (kv :: pub)
+            end
+          end
+      end
+  end.
+
+Definition assemble (ms : prepared) (outer : string) (m : amodule) : result prepared :=
+  let f := am_file m in
+  let files := flat_map (fun d => match d with
+    | ImportFile q x => [(x, normalize "/" (Some (am_path m)) q)]
+    | _ => [] end) (f_directives f) in
+  (* Generated aliases are needed only to resolve their own selections. *)
+  let aliases := map (fun '(x,p) => ((false,x), Some p)) files in
+  let local := app aliases (flat_map declared (f_decls f)) in
+  let pub := filter (fun kv => negb (String.prefix "%import" (snd (fst kv)))) local in
+  let imports := map (fun '(x,p) =>
+    (p, if String.prefix "%import" x then LoadFile else BindModule x)) files in
+  match selections ms (f_directives f) (app local (exports ms outer)) pub with
+  | inr msg => inr (am_path m ++ ": " ++ msg)
+  | inl (ls, out) =>
+      inl ((AModule (am_path m) (negb (String.eqb outer "")) (app imports ls) f, out) :: ms)
+  end.
+
+(* Each descent consumes one distinct file or encounters a cycle.
+   Finish the prelude closure first and share its completed modules. *)
+Fixpoint visit (fuel : nat) (raw : list amodule) (outer p : string)
+    (ms : prepared) : result prepared :=
+  match at_path ms p with
+  | Some _ => inl ms
+  | None =>
+    match fuel, find (fun m => String.eqb (am_path m) p) raw with
+    | S n, Some m =>
+      let step := fun state q => match state with
+          | inr msg => inr msg | inl done => visit n raw outer q done end in
+      match fold_left step (targets p (am_file m)) (inl ms) with
+      | inr msg => inr msg | inl done => assemble done outer m end
+    | _, None => inr ("missing module: " ++ p)
+    | 0, _ => inr ("import cycle at " ++ p) end
+  end.
+Definition finish (p e : string) (raw : list amodule) (ms : prepared) : bundle :=
+  Bundle e p (map (fun m =>
+    match at_path ms (am_path m) with
+    | Some (a, _) => AModule (am_path m) (am_outer a) (am_links a) (am_file m)
+    | None => m end) raw).
+Definition prepare (p e : string) (raw : list amodule) : result bundle :=
+  let n := List.length raw in
+  let library := if String.eqb p "" then inl [] else visit n raw "" p [] in
+  match library with
+  | inr msg => inr msg
+  | inl ms => match visit n raw p e ms with
+              | inr msg => inr msg | inl done => inl (finish p e raw done) end
+  end.
+
 Definition Bundled (read : string -> option string) (root prelude_in entry_in : string) (b : bundle) : Prop :=
-  b_entry b = normalize root None entry_in /\ b_prelude b = normalize root None prelude_in /\
-  NoDup (map am_path (b_mods b)) /\ In (b_entry b) (map am_path (b_mods b)) /\
-  forall m, In m (b_mods b) ->
-    exists text f, read (am_path m) = Some text /\ Syntax.Derives (list_byte_of_string text) f /\
-      am_file m = f /\
-      am_prelude m = wants_prelude (b_prelude b) (am_path m) /\
-      am_targets m = map (fun i => resolve root (b_prelude b) (am_path m) (i_path i)) (f_imports f) /\
-      (forall t, In t (am_targets m) -> In t (map am_path (b_mods b))) /\
-      (am_prelude m = true -> In (b_prelude b) (map am_path (b_mods b))).
+  let p := prelude_path root prelude_in in
+  let e := normalize root None entry_in in
+  exists raw, Collect read (roots p e) [] [] raw /\ prepare p e raw = inl b.
 End Loader.
 
 (* Rocq strings store bytes. source contents must pass the UTF-8 check
@@ -1182,22 +1272,24 @@ Definition opt_fits (t : ty) (exp : option ty) : Prop :=
 (* V.1 The static world: what each symbol is, what each name denotes        *)
 (* ======================================================================== *)
 
-(* The modules of a bundle, and the imports of one (the prelude first, when
-   the module wants it, as an unqualified glob import). *)
+(* The source graph follows only ImportFile. Checking a module also
+   needs the exports read by its uses and its outer scope, if any.
+   Inherit is a scheduling prerequisite and never contributes an export. *)
 Definition module_of (b : bundle) (p : string) : option amodule :=
   find (fun m => String.eqb (am_path m) p) (b_mods b).
 
-Definition explicit_imports (m : amodule) : list (string * aimport) :=
-  combine (am_targets m) (f_imports (am_file m)).
+Definition scope_links (m : amodule) : list (string * scope_op) :=
+  am_links m.
 
-Definition imports_of (b : bundle) (m : amodule) : list (string * aimport) :=
-  (if am_prelude m then [(b_prelude b, AImport (b_prelude b) None true [])] else [])
-  ++ combine (am_targets m) (f_imports (am_file m)).
+Definition scope_dependencies (b : bundle) (m : amodule) : list (string * scope_op) :=
+  (if am_outer m then [(b_prelude b, Inherit)] else [])
+  ++ am_links m.
 
 Inductive Loaded (b : bundle) : string -> Prop :=
 | LoadEntry : Loaded b (b_entry b)
+| LoadPrelude : b_prelude b <> ""%string -> Loaded b (b_prelude b)
 | LoadImport : forall p m t imp,
-    Loaded b p -> module_of b p = Some m -> In (t, imp) (imports_of b m) -> Loaded b t.
+    Loaded b p -> module_of b p = Some m -> In (t, imp) (scope_dependencies b m) -> Loaded b t.
 
 (* A declaration together with where it is: its module and the assume
    items enclosing it, outermost first ([D20]: requirements nest by union). *)
@@ -1318,19 +1410,19 @@ Inductive Exports (b : bundle) (W : world) : string -> nspace -> name -> ent -> 
     w_decl W s = Some d -> d_mod d = p -> filed_name (d_ast d) = Some (ns, n) ->
     Exports b W p ns n (ESym s)
 | ExUse : forall p m t imp u e ns,
-    module_of b p = Some m -> In (t, imp) (explicit_imports m) -> i_glob imp = false ->
+    module_of b p = Some m -> In (t, imp) (scope_links m) -> i_glob imp = false ->
     In u (i_uses imp) ->
     ns = (if u_dot u then NSDetached else NSName) ->
     Exports b W t ns (u_name u) e ->
     Exports b W p ns (match u_alias u with Some (_, a) => a | None => u_name u end) e
 | ExAlias : forall p m t imp a,
-    module_of b p = Some m -> In (t, imp) (explicit_imports m) -> i_alias imp = Some a ->
+    module_of b p = Some m -> In (t, imp) (scope_links m) -> i_alias imp = Some a ->
     Exports b W p NSName a (EMod t).
 
 Inductive OrdinaryScope (b : bundle) (W : world) : string -> nspace -> name -> ent -> Prop :=
 | ScExported : forall p ns n e, Exports b W p ns n e -> OrdinaryScope b W p ns n e
 | ScGlob : forall p m t imp ns n e,
-    module_of b p = Some m -> In (t, imp) (explicit_imports m) -> i_glob imp = true ->
+    module_of b p = Some m -> In (t, imp) (scope_links m) -> i_glob imp = true ->
     Exports b W t ns n e -> OrdinaryScope b W p ns n e.
 
 (* Shadowing points from this module toward the implicit outer scope:
@@ -1343,7 +1435,7 @@ Inductive InScope (b : bundle) (W : world) : string -> nspace -> name -> ent -> 
 | ScPrimary : forall p ns n e,
     OrdinaryScope b W p ns n e -> InScope b W p ns n e
 | ScPrelude : forall p m ns n e,
-    module_of b p = Some m -> am_prelude m = true ->
+    module_of b p = Some m -> am_outer m = true ->
     Exports b W (b_prelude b) ns n e ->
     (forall e', ~ OrdinaryScope b W p ns n e') -> InScope b W p ns n e.
 
@@ -1445,9 +1537,9 @@ Definition RelevanceClosed (W : world) (R : nat -> list nat) : Prop :=
 
 (* The conditions on a reading W of b. *)
 Record WorldOf (b : bundle) (W : world) : Prop := {
-  (* imports are acyclic and every module imported is in the bundle *)
+  (* Every scope dependency is available earlier in the checking order. *)
   wo_acyclic : exists rank : string -> nat, forall p m t imp,
-      Loaded b p -> module_of b p = Some m -> In (t, imp) (imports_of b m) ->
+      Loaded b p -> module_of b p = Some m -> In (t, imp) (scope_dependencies b m) ->
       module_of b t <> None /\ rank t < rank p;
   (* every symbol is a declaration of the bundle, and every declaration is
      exactly one symbol. Structural records have no nominal identity *)

@@ -21,6 +21,11 @@ assume Std {
         putchar(char::V);
         return ();
       }
+      # Both file directives use the header tag in the dump codec.
+      if k == ast::k_d_use() {
+        putchar(char::L);
+        return ();
+      }
       if k < 26 {
         putchar((char::a.code() + k).char());
       } else {
@@ -101,25 +106,18 @@ assume Std {
     }
 
     # A use item is a bare token: `Bool`, `.m`, or `.m>.m1`.
-    fn dump_uses(uses: Int, n: Int) {
+    fn dump_selection(id: Int) {
+      if !ast::is_some(ast::b_of(id)) {
+        putchar(char::star);
+        return ();
+      }
       putchar(char::lbracket);
-      var i = 0;
-      while i < n {
-        if i > 0 {
-          sp();
-        }
-        if ast::use_dot(uses, i) == 1 {
-          putchar(char::dot);
-        }
-        intern::put(ast::use_name(uses, i));
-        if ast::is_some(ast::use_as(uses, i)) {
-          putchar(char::greater);
-          if ast::use_dot(uses, i) == 1 {
-            putchar(char::dot);
-          }
-          intern::put(ast::use_as(uses, i));
-        }
-        i = i + 1;
+      if ast::c_of(id) == 1 { putchar(char::dot); }
+      intern::put(ast::b_of(id));
+      if ast::is_some(ast::d_of(id)) {
+        putchar(char::greater);
+        if ast::c_of(id) == 1 { putchar(char::dot); }
+        intern::put(ast::d_of(id));
       }
       putchar(char::rbracket);
     }
@@ -307,15 +305,12 @@ assume Std {
         sp();
         print(ast::imp_text(id));
         sp();
-        opt_name(ast::imp_alias(id));
+        intern::put(ast::b_of(id));
+      } else if k == ast::k_d_use() {
         sp();
-        if ast::imp_star(id) == 1 {
-          putchar(char::star);
-        } else {
-          under();
-        }
+        put_path(ast::a_of(id));
         sp();
-        dump_uses(ast::imp_uses(id), ast::imp_nuses(id));
+        dump_selection(id);
       } else if k == ast::k_d_assume() {
         sp();
         dump_run(ast::a_of(id), ast::b_of(id));
@@ -504,7 +499,7 @@ assume Std {
       var i = 0;
       var n = 0;
       while i < roots.length() {
-        if ast::kind_of(roots.get(i)) == ast::k_d_import() {
+        if ast::directive(ast::kind_of(roots.get(i))) {
           if n > 0 {
             sp();
           }
@@ -519,7 +514,7 @@ assume Std {
       i = 0;
       n = 0;
       while i < roots.length() {
-        if !(ast::kind_of(roots.get(i)) == ast::k_d_import()) {
+        if !(ast::directive(ast::kind_of(roots.get(i)))) {
           if n > 0 {
             sp();
           }

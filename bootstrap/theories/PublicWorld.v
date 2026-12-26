@@ -134,6 +134,7 @@ Lemma loaded_of : forall bundle path, M.Loaded bundle path -> A.Loaded bundle pa
 Proof.
   intros bundle path Loaded. induction Loaded.
   - constructor.
+  - apply A.LoadPrelude; assumption.
   - eapply A.LoadImport; eassumption.
 Qed.
 
@@ -157,6 +158,7 @@ Lemma loaded_implementation_of : forall bundle path, A.Loaded bundle path -> M.L
 Proof.
   intros bundle path Loaded. induction Loaded.
   - constructor.
+  - apply M.LoadPrelude; assumption.
   - eapply M.LoadImport; eassumption.
 Qed.
 

@@ -1,27 +1,35 @@
-import "./base.moss" use Base;
-import "./wasi.moss" use StdBase;
+import "./library.moss" as std;
+use std::base::Base;
+use std::wasi::StdBase;
 # Every detached name the library has, imported once. A detached method
 # does not match on the name it was declared under — it has to be in
 # scope, or reached as `mod::m` (D61) — so a program that calls `.add` or
 # `.length` needs the symbol here, and after access.moss there is exactly
 # one of each spelling to import.
-import "./access.moss" use .get, .set, .length, .push, .read, .begin, .more, .after;
-import "./bool.moss" use Bool, False, True, false, true;
-import "./cell.moss" use CellInt, cell_int, .write;
-import "./byte.moss" as byte use Byte, ByteTypes, Bytes;
-import "./char.moss" as char use Char, .code, .char;
-import "./float.moss" use Float, float, .trunc, .round;
-import "./int.moss" use Int, zero, one;
-import "./size.moss" use Size, .size, .int;
-import "./list.moss" use IntList, int_list;
-import "./num.moss" use .add, .sub, .mul, .div, .rem, .neg, .not, .abs, .sqrt,
-  .and, .or, .xor, .shl, .shr, .eq, .ne, .lt, .gt, .le, .ge;
-import "./path.moss" use Path, pwd, .join, .readable;
-import "./std.moss" use Std, putchar, put_bytes;
-import "./string.moss" use String, StringBuilder, StringLiterals,
-  string_begin, string_write1, string_write2, string_write3, string_write4, string_finish, first_arg, print, println, arg_count, arg_at,
-  .concat, .slice;
-import "./strlist.moss" use StrList, str_list;
-import "./array.moss" use Array, Item;
-import "./arrays.moss" as array;
-import "./format.moss" use format_float;
+use std::access::{.get, .set, .length, .push, .read, .begin, .more, .after};
+use std::bool::{Bool, False, True, false, true};
+use std::cell::{CellInt, cell_int, .write};
+use std::byte;
+use byte::{Byte, ByteTypes, Bytes};
+use std::char;
+use char::{Char, .code, .char};
+use std::float::{Float, float, .trunc, .round};
+use std::int::{Int, zero, one};
+use std::size::{Size, .size, .int};
+use std::list::{IntList, int_list};
+use std::num::{
+  .add, .sub, .mul, .div, .rem, .neg, .not, .abs, .sqrt,
+  .and, .or, .xor, .shl, .shr, .eq, .ne, .lt, .gt, .le, .ge,
+};
+use std::path::{Path, pwd, .join, .readable};
+use std::std::{Std, putchar, put_bytes};
+use std::string::{
+  String, StringBuilder, StringLiterals,
+  string_begin, string_write1, string_write2, string_write3, string_write4, string_finish,
+  first_arg, print, println, arg_count, arg_at,
+  .concat, .slice,
+};
+use std::strlist::{StrList, str_list};
+use std::array::{Array, Item};
+use std::arrays as array;
+use std::format::format_float;

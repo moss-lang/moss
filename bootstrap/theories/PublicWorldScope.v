@@ -211,7 +211,7 @@ Theorem load_world_acyclic : forall bundle w,
   LoadWorld.load_world bundle = Sx.Good w ->
   exists rank : string -> nat, forall path module target import,
     A.Loaded bundle path -> A.module_of bundle path = Some module ->
-    In (target,import) (A.imports_of bundle module) ->
+    In (target,import) (A.scope_dependencies bundle module) ->
     A.module_of bundle target <> None /\ rank target < rank path.
 Proof.
   intros bundle w Loaded.

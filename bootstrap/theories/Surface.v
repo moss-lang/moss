@@ -130,20 +130,27 @@ Definition aitem_specs (it : aitem) : list spec :=
 Definition ctx_specs (its : list citem) : list spec :=
   flat_map (fun it => match it with CISpec s => [s] | CIEq _ _ => [] end) its.
 
-(* An import's `use` item: (dotted, name), and its alias if any. *)
+(* A named `use` item: (dotted, name), and its alias if any. *)
 Record ause := AUse { u_dot : bool; u_name : name; u_alias : option (bool * name) }.
 
-Record aimport := AImport {
-  i_path  : string;
-  i_alias : option name;
-  i_glob  : bool;
-  i_uses  : list ause
-}.
+Inductive directive :=
+| ImportFile (file : string) (alias : name)
+| UseFrom (prefix : path) (item : option ause).
 
-Record afile := AFile { f_imports : list aimport; f_decls : list adecl }.
+Record afile := AFile { f_directives : list directive; f_decls : list adecl }.
+
+Definition file_paths (f : afile) : list string :=
+  flat_map (fun d => match d with ImportFile q _ => [q] | _ => [] end) (f_directives f).
+
+(* Resolved scope operations. LoadFile loads a dependency without exporting a name.
+   Inherit schedules the outer scope before checking the application. *)
+Inductive scope_op := Inherit | LoadFile | BindModule (x : name) | OpenAll | Pick (u : ause).
+Definition i_alias op := match op with BindModule x => Some x | _ => None end.
+Definition i_glob op := match op with OpenAll => true | _ => false end.
+Definition i_uses op := match op with Pick u => [u] | _ => [] end.
 
 Record amodule := AModule {
-  am_path : string; am_prelude : bool; am_targets : list string; am_file : afile
+  am_path : string; am_outer : bool; am_links : list (string * scope_op); am_file : afile
 }.
 
 Record bundle := Bundle { b_entry : string; b_prelude : string; b_mods : list amodule }.

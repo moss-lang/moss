@@ -19,7 +19,7 @@ ORACLE_FRONT_END = 63
 ORACLE_REJECTED = 64
 ORACLE_UNSUPPORTED = 65
 TRAP = 134
-WASI_IMPORTS = 'import "base.moss" use ReferenceBase;\nimport "wasi.moss" use StdBase;\n'
+WASI_IMPORTS = 'use std::base::ReferenceBase;\nuse std::wasi::StdBase;\n'
 WASI_MAIN = "assume ReferenceBase {\n  fn main() {\n    bind StdBase;\n    run();\n  }\n}\n"
 
 
@@ -278,7 +278,7 @@ def reference_example_prelude():
     prelude = lib / "prelude.moss"
     text = prelude.read_text(encoding="utf-8")
     prelude.write_text(
-        text.replace('use Base;', 'use ReferenceBase as Base;', 1),
+        text.replace('use std::base::Base;', 'use std::base::ReferenceBase as Base;', 1),
         encoding="utf-8",
     )
     return prelude
@@ -329,7 +329,7 @@ def std_main(text):
     assert "fn main()" in text, f"no main in {text}"
     imports, lines = [], []
     for line in text.splitlines():
-        (imports if line.startswith("import ") else lines).append(line)
+        (imports if line.startswith(("import ", "use ")) else lines).append(line)
     imports = "".join(line + "\n" for line in imports)
     body = "\n".join(lines).replace("fn main()", "fn run()")
     return f"{WASI_IMPORTS}{imports}{body}\n{WASI_MAIN}"

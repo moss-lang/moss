@@ -1,8 +1,8 @@
 #!/usr/bin/env moss
 
 import "./cli.moss" as cli;
-import "../lib/wasirawstd.moss" use WasiRawStd;
-import "../lib/base.moss" use ReferenceBase;
+use std::wasirawstd::WasiRawStd;
+use std::base::ReferenceBase;
 
 # The self-hosted compiler's entry point (D52): `main` receives the
 # primitive context and installs the raw-memory implementation of `Std`,

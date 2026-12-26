@@ -11,7 +11,7 @@ Import Input Elaboration.
    field numbering. *)
 Record LoaderReading (b : bundle) (W : world) : Prop := {
   lr_acyclic : exists rank : string -> nat, forall p m t imp,
-      Loaded b p -> module_of b p = Some m -> In (t, imp) (imports_of b m) ->
+      Loaded b p -> module_of b p = Some m -> In (t, imp) (scope_dependencies b m) ->
       module_of b t <> None /\ rank t < rank p;
   lr_decl_sound : forall s d, w_decl W s = Some d -> s <> 0 /\ Declared b d /\ kind_of (d_ast d) <> None;
   lr_decl_complete : forall d, Declared b d -> kind_of (d_ast d) <> None ->

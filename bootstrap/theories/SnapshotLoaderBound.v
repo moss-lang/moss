@@ -50,10 +50,10 @@ Proof. induction paths; cbn [unseen_count existsb List.length]; congruence. Qed.
 Definition snapshot_paths (snapshot : source) : list string :=
   map (fun file => path_text (fst file)) (source_files snapshot).
 
-(* One extra edge conservatively accounts for a possible implicit prelude. *)
+(* Only file imports add work. *)
 Definition file_degree (file : file_path * string) : nat :=
   match Parse.parse_moss (snd file) with
-  | Sx.Good ast => S (List.length (I.f_imports ast))
+  | Sx.Good ast => List.length (I.file_paths ast)
   | Sx.Bad _ => 0
   end.
 
@@ -78,7 +78,7 @@ Qed.
 
 Lemma snapshot_read_degree : forall snapshot path text ast,
   source_read snapshot path = Some text -> Parse.parse_moss text = Sx.Good ast ->
-  S (List.length (I.f_imports ast)) <= snapshot_degree snapshot.
+  List.length (I.file_paths ast) <= snapshot_degree snapshot.
 Proof.
   intros snapshot path text ast Read Parsed.
   apply source_read_iff in Read as [canonical [Member _]].
@@ -87,15 +87,13 @@ Proof.
 Qed.
 
 Definition next_todo (root prelude path : string) (ast : I.afile) (todo : list string) :=
-  let imports := map (fun i => L.resolve root prelude path (I.i_path i)) (I.f_imports ast) in
-  if L.wants_prelude prelude path then prelude :: (imports ++ todo) else imports ++ todo.
+  L.targets path ast ++ todo.
 
 Lemma next_todo_length : forall root prelude path ast todo,
   List.length (next_todo root prelude path ast todo) <=
-  List.length todo + S (List.length (I.f_imports ast)).
+  List.length todo + List.length (I.file_paths ast).
 Proof.
-  intros. unfold next_todo. destruct (L.wants_prelude prelude path);
-    cbn [List.length]; rewrite app_length, map_length; lia.
+  intros. unfold next_todo, L.targets. rewrite app_length, map_length. lia.
 Qed.
 
 Definition work_potential (snapshot : source) (todo seen : list string) : nat :=
@@ -132,32 +130,22 @@ Proof.
   - destruct (source_read snapshot path) as [text|] eqn:Read; [|reflexivity].
     destruct (Parse.parse_moss text) as [ast|message] eqn:Parsed; [|reflexivity].
     destruct (SourceNames.wf_names ast); [|reflexivity].
-    change (Parse.walk (fuel + extra) (source_read snapshot) root prelude
-      (next_todo root prelude path ast todo) (path :: seen)
-      (Parse.LMod path (L.wants_prelude prelude path)
-        (map (fun i => L.resolve root prelude path (I.i_path i)) (I.f_imports ast))
-        (Sx.Dump.dump_file ast) :: acc) =
-      Parse.walk fuel (source_read snapshot) root prelude
-      (next_todo root prelude path ast todo) (path :: seen)
-      (Parse.LMod path (L.wants_prelude prelude path)
-        (map (fun i => L.resolve root prelude path (I.i_path i)) (I.f_imports ast))
-        (Sx.Dump.dump_file ast) :: acc)).
     apply IH.
     pose proof (fresh_step_decreases snapshot root prelude path ast text todo seen Seen Read Parsed).
-    lia.
+    unfold next_todo in H. lia.
 Qed.
 End Stabilization.
 
 Definition snapshot_fuel (snapshot : source) : nat :=
-  S (1 + List.length (source_files snapshot) * S (snapshot_degree snapshot)).
+  S (2 + List.length (source_files snapshot) * S (snapshot_degree snapshot)).
 
 Corollary snapshot_fuel_stable : forall snapshot root prelude entry extra,
-  Parse.walk (snapshot_fuel snapshot + extra) (source_read snapshot) root prelude [entry] [] [] =
-  Parse.walk (snapshot_fuel snapshot) (source_read snapshot) root prelude [entry] [] [].
+  Parse.walk (snapshot_fuel snapshot + extra) (source_read snapshot) root prelude (L.roots prelude entry) [] [] =
+  Parse.walk (snapshot_fuel snapshot) (source_read snapshot) root prelude (L.roots prelude entry) [] [].
 Proof.
   intros. apply walk_stable_above_potential.
   unfold snapshot_fuel, work_potential, snapshot_paths.
-  rewrite unseen_count_nil, map_length. cbn [List.length]. lia.
+  rewrite unseen_count_nil, map_length. unfold L.roots. destruct (String.eqb prelude ""%string); cbn [List.length]; lia.
 Qed.
 
 Lemma walk_success_more : forall fuel read root prelude todo seen acc modules,
@@ -176,11 +164,11 @@ Proof.
 Qed.
 
 Theorem snapshot_success_at_bound : forall snapshot root prelude entry fuel modules,
-  Parse.walk fuel (source_read snapshot) root prelude [entry] [] [] = Sx.Good modules ->
-  Parse.walk (snapshot_fuel snapshot) (source_read snapshot) root prelude [entry] [] [] = Sx.Good modules.
+  Parse.walk fuel (source_read snapshot) root prelude (L.roots prelude entry) [] [] = Sx.Good modules ->
+  Parse.walk (snapshot_fuel snapshot) (source_read snapshot) root prelude (L.roots prelude entry) [] [] = Sx.Good modules.
 Proof.
   intros snapshot root prelude entry fuel modules Run.
-  pose proof (walk_success_more fuel (source_read snapshot) root prelude [entry] [] [] modules Run
+  pose proof (walk_success_more fuel (source_read snapshot) root prelude (L.roots prelude entry) [] [] modules Run
     (snapshot_fuel snapshot)) as More.
   rewrite Nat.add_comm, snapshot_fuel_stable in More. exact More.
 Qed.
@@ -190,7 +178,7 @@ Qed.
 Definition load_snapshot_at (fuel : nat) (snapshot : source) (prelude entry : file_path)
     : Sx.res I.bundle :=
   Sx.rbind (Parse.walk fuel (source_read snapshot) "/" (path_text prelude)
-    [path_text entry] [] [])
+    (L.roots (path_text prelude) (path_text entry)) [] [])
     (fun modules => Sx.read_bundle (Parse.bundle_sx (path_text entry) (path_text prelude) modules)).
 
 Definition load_snapshot (snapshot : source) (prelude entry : file_path) : Sx.res I.bundle :=
@@ -203,7 +191,7 @@ Proof.
   intros snapshot prelude entry fuel bundle Run.
   unfold load_snapshot_at in Run. unfold load_snapshot, load_snapshot_at.
   destruct (Parse.walk fuel (source_read snapshot) "/" (path_text prelude)
-    [path_text entry] [] []) as [modules|message] eqn:Walk; cbn in Run; [|discriminate].
+    (L.roots (path_text prelude) (path_text entry)) [] []) as [modules|message] eqn:Walk; cbn in Run; [|discriminate].
   rewrite (snapshot_success_at_bound snapshot "/" (path_text prelude) (path_text entry) fuel modules Walk).
   exact Run.
 Qed.

@@ -378,13 +378,13 @@ Definition read_use (x : sx) : res ause :=
   let (d, n) := read_use_side (string_of_list_ascii l) in
   Good (AUse d n (option_map (fun r => read_use_side (string_of_list_ascii r)) r)).
 
-Definition read_import (x : sx) : res aimport :=
+Definition read_import (x : sx) : res directive :=
   match x with
-  | SL false [SA "L"; SA p; a; g; SL true us] =>
-      let* a' := opt_atom a in
-      let* us' := rmap read_use us in
-      Good (AImport p a' (match g with SA "*" => true | _ => false end) us')
-  | _ => bad "import"
+  | SL false [SA "L"; SA p; SA "*"] => Good (UseFrom (split_path p) None)
+  | SL false [SA "L"; SA p; SL true [u]] =>
+      let* u' := read_use u in Good (UseFrom (split_path p) (Some u'))
+  | SL false [SA "L"; SA p; SA a] => Good (ImportFile p a)
+  | _ => bad "directive"
   end.
 
 Definition dump_fuel : nat := 100000.
@@ -398,14 +398,10 @@ Definition read_file (x : sx) : res afile :=
   | _ => bad "file"
   end.
 
-(* A bundle (py/bundle.py): the entry, the prelude, and each module's path,
-   whether it imports the prelude, its imports' resolved paths, its dump. *)
 Definition read_module (m : sx) : res amodule :=
   match m with
-  | SL false [SA "module"; SA path; SA w; SL false ts; f] =>
-      let* ts' := rmap atom ts in
-      let* f' := read_file f in
-      Good (AModule path (String.eqb w "1") ts' f')
+  | SL false [SA "module"; SA path; f] =>
+      let* f' := read_file f in Good (AModule path false [] f')
   | _ => bad "module"
   end.
 
@@ -413,7 +409,7 @@ Definition read_bundle (x : sx) : res bundle :=
   match x with
   | SL false (SA "bundle" :: SA e :: SA p :: ms) =>
       let* ms' := rmap read_module ms in
-      Good (Bundle e p ms')
+      match Loader.prepare p e ms' with inl b => Good b | inr msg => Bad msg end
   | _ => bad "bundle"
   end.
 Module Dump.
@@ -537,11 +533,13 @@ Definition duse (u : ause) : sx :=
   SA (duse_side (u_dot u) (u_name u) ++
       match u_alias u with None => "" | Some (d, y) => ">" ++ duse_side d y end).
 
-Definition dimport (i : aimport) : sx :=
-  nd "L" [SA (i_path i); dopt SA (i_alias i); SA (if i_glob i then "*" else "_");
-          sl (map duse (i_uses i))].
+Definition dimport (i : directive) : sx :=
+  match i with
+  | ImportFile p a => nd "L" [SA p; SA a]
+  | UseFrom p u => nd "L" [dpath p; match u with None => SA "*" | Some v => sl [duse v] end]
+  end.
 
 Definition dump_file (f : afile) : sx :=
-  nd "$" [sl (map dimport (f_imports f)); sl (map ddecl (f_decls f))].
+  nd "$" [sl (map dimport (f_directives f)); sl (map ddecl (f_decls f))].
 
 End Dump.

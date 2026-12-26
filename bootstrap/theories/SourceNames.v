@@ -98,5 +98,9 @@ Definition use_side_ok (p : bool * name) : bool :=
 Definition use_ok (u : ause) : bool :=
   forallb (fun c => negb (Ascii.eqb c ">"%char)) (list_ascii_of_string (u_name u)) &&
   use_side_ok (u_dot u, u_name u) && optional use_side_ok (u_alias u).
-Definition import_ok (i : aimport) : bool := opt_name_ok (i_alias i) && forallb use_ok (i_uses i).
-Definition wf_names (f : afile) : bool := forallb import_ok (f_imports f) && forallb decl_ok (f_decls f).
+Definition import_ok (i : directive) : bool :=
+  match i with
+  | ImportFile _ x => opt_name_ok (Some x)
+  | UseFrom p u => path_ok p && optional use_ok u
+  end.
+Definition wf_names (f : afile) : bool := forallb import_ok (f_directives f) && forallb decl_ok (f_decls f).

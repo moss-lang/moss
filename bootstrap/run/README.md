@@ -124,7 +124,7 @@ primitive NAME]`, `[out of fuel]`. Rejections are `[front end: MSG]` and
 | 2 | usage |
 
 **WASI contexts.** `WasiCore` declares the calls the reference host
-implements. Tests can import `ReferenceBase` from `base.moss`, which
+implements. Tests can select `ReferenceBase` with `use std::base::ReferenceBase;`. It
 combines `WasiCore` with Wasm, branching, and GC. The public prelude
 provides `Base`, which offers the full Preview 1 declarations to compiled
 programs. The reference checks each assumption of `main` during

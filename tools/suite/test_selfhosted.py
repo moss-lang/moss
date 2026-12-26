@@ -165,6 +165,19 @@ def syntax__corpus():
     return files
 
 
+def test_syntax__grouped_selections_expand_to_qualified_uses():
+    files = [
+        moss.source('import "./ops.moss" as ops use A, .step as .next, .stop;'),
+        moss.source('import "./ops.moss" as ops; use ops::{A, .step as .next, .stop,};'),
+        moss.source('import "./ops.moss" as ops; use ops::A; use .ops::step as .next; use .ops::stop;'),
+    ]
+    expected = syntax__rocq_dumps(files)
+    assert not expected[0].startswith("ERROR")
+    assert expected[0] == expected[1] == expected[2]
+    for file in files:
+        assert run_driver(syntax__parse_driver(), None, [file]).text() == expected[0]
+
+
 def test_syntax__quoted_payload_ast_uses_contextual_byte_paths():
     file = moss.source('fn demo() { let text = "Aé\\n\\"\\\\\\t\\r"; }')
     expected = syntax__rocq_dumps([file])[0]

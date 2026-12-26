@@ -885,11 +885,11 @@ Proof.
     eapply rep_ext; [exact R2 | |]; intros; apply Heq.
 Qed.
 
-Definition ImpRaw (tm : gmod) (ti : nat) (imp : aimport) : Rel := fun ns n x =>
+Definition ImpRaw (tm : gmod) (ti : nat) (imp : scope_op) : Rel := fun ns n x =>
   (i_alias imp = Some n /\ ns = A.NSName /\ x = EMod ti) \/
   (i_glob imp = false /\ exists u, In u (i_uses imp) /\ local_of u = n /\ UseRaw tm u ns x).
 
-Definition GlobRaw (tm : gmod) (imp : aimport) : Rel := fun ns n x =>
+Definition GlobRaw (tm : gmod) (imp : scope_op) : Rel := fun ns n x =>
   i_glob imp = true /\ sassoc n (tbl tm true ns) = Some x.
 
 Lemma link_spec : forall m tm ti imp m' RE RS, link m tm ti imp = Good m' -> Rep m RE RS ->
@@ -1011,7 +1011,7 @@ Definition LinkedExp mods ds (R : Rel) : Rel := fun ns n x =>
 Definition LinkedScope mods ds (R : Rel) : Rel := fun ns n x =>
   R ns n x \/ exists ti imp tm, In (ti, imp) ds /\ nget mods ti = Some tm /\
     (ImpRaw tm ti imp ns n x \/ GlobRaw tm imp ns n x).
-Definition DepPrelude (mods : nmap gmod) (has : bool) (ds : list (nat * aimport)) : Rel := fun ns n x =>
+Definition DepPrelude (mods : nmap gmod) (has : bool) (ds : list (nat * scope_op)) : Rel := fun ns n x =>
   has = true /\ exists ti imp rest tm, ds = (ti, imp) :: rest /\
     nget mods ti = Some tm /\ sassoc n (tbl tm true ns) = Some x.
 
@@ -1069,15 +1069,15 @@ Definition OwnRaw (syms : nmap gsym) (i : nat) : Rel := fun ns n x =>
   exists s g, x = ESym s /\ nget syms s = Some g /\ gs_mod g = i /\ A.filed_name (gs_decl g) = Some (ns, n).
 
 Definition ImpsRaw (st : load_st) (am : amodule) : Rel := fun ns n x =>
-  exists t imp tj tm, In (t, imp) (A.explicit_imports am) /\ In (t, tj) (ls_loaded st) /\
+  exists t imp tj tm, In (t, imp) (A.scope_links am) /\ In (t, tj) (ls_loaded st) /\
     nget (ls_mods st) tj = Some tm /\ ImpRaw tm tj imp ns n x.
 
 Definition GlobsRaw (st : load_st) (am : amodule) : Rel := fun ns n x =>
-  exists t imp tj tm, In (t, imp) (A.explicit_imports am) /\ In (t, tj) (ls_loaded st) /\
+  exists t imp tj tm, In (t, imp) (A.scope_links am) /\ In (t, tj) (ls_loaded st) /\
     nget (ls_mods st) tj = Some tm /\ GlobRaw tm imp ns n x.
 
 Definition PreludeRaw (st : load_st) (am : amodule) : Rel := fun ns n x =>
-  am_prelude am = true /\ exists tj tm, In (b_prelude b, tj) (ls_loaded st) /\
+  am_outer am = true /\ exists tj tm, In (b_prelude b, tj) (ls_loaded st) /\
     nget (ls_mods st) tj = Some tm /\ sassoc n (tbl tm true ns) = Some x.
 
 Definition PrimaryRaw (st : load_st) (am : amodule) i : Rel := fun ns n x =>
@@ -1092,7 +1092,7 @@ Record LInv (st : load_st) : Prop := {
   li_loaded : forall p i, In (p, i) (ls_loaded st) ->
     i < ls_next_mod st /\ exists m am, nget (ls_mods st) i = Some m /\ gm_path m = p /\
       A.module_of b p = Some am /\
-      (forall t imp, In (t, imp) (A.imports_of b am) -> exists j, In (t, j) (ls_loaded st) /\ j < i);
+      (forall t imp, In (t, imp) (A.scope_dependencies b am) -> exists j, In (t, j) (ls_loaded st) /\ j < i);
   li_order : forall i, In i (ls_order st) <-> exists p, In (p, i) (ls_loaded st);
   li_mods : forall i m, nget (ls_mods st) i = Some m -> exists p, In (p, i) (ls_loaded st);
   li_syms : forall s g, nget (ls_syms st) s = Some g ->
@@ -1150,7 +1150,7 @@ Section Add.
 Variable st1 : load_st.
 Variable p : string.
 Variable am : amodule.
-Variable deps : list (nat * aimport).
+Variable deps : list (nat * scope_op).
 Variables m0 m1 : gmod.
 Variable syms : nmap gsym.
 Variable next : nat.
@@ -1158,9 +1158,9 @@ Variable next : nat.
 Hypothesis H1 : LInv st1.
 Hypothesis Hmod : A.module_of b p = Some am.
 Hypothesis Hnew : ~ In p (keys st1).
-Hypothesis Hdeps : Forall2 (fun d e => snd e = snd d /\ In (fst d, fst e) (ls_loaded st1)) (A.imports_of b am) deps.
+Hypothesis Hdeps : Forall2 (fun d e => snd e = snd d /\ In (fst d, fst e) (ls_loaded st1)) (A.scope_dependencies b am) deps.
 Hypothesis Hdecl : declare (ls_next_mod st1) p (am_file am) (ls_syms st1) (ls_next_sym st1) = Good (m0, syms, next).
-Hypothesis Hlinks : link_imports (ls_mods st1) (am_prelude am) m0 deps = Good m1.
+Hypothesis Hlinks : link_imports (ls_mods st1) (am_outer am) m0 deps = Good m1.
 
 Local Notation mi := (ls_next_mod st1).
 Local Notation st' := (LSt ((p, ls_next_mod st1) :: ls_loaded st1) (nset (ls_mods st1) (ls_next_mod st1) m1)
@@ -1169,18 +1169,18 @@ Local Notation st' := (LSt ((p, ls_next_mod st1) :: ls_loaded st1) (nset (ls_mod
 
 Lemma normal_deps_rel : Forall2
   (fun d e => snd e = snd d /\ In (fst d, fst e) (ls_loaded st1))
-  (A.explicit_imports am) (primary_deps (am_prelude am) deps).
+  (A.scope_links am) (primary_deps (am_outer am) deps).
 Proof.
-  pose proof Hdeps as Hd. unfold A.imports_of in Hd. unfold A.explicit_imports, primary_deps.
-  destruct (am_prelude am); cbn in Hd |- *.
+  pose proof Hdeps as Hd. unfold A.scope_dependencies in Hd. unfold A.scope_links, primary_deps.
+  destruct (am_outer am); cbn in Hd |- *.
   - inversion Hd as [|d e ds es Hhead Htail]; subst. exact Htail.
   - exact Hd.
 Qed.
 
-Lemma prelude_dep : am_prelude am = true -> exists ti rest,
-  deps = (ti, AImport (b_prelude b) None true []) :: rest /\ In (b_prelude b, ti) (ls_loaded st1).
+Lemma prelude_dep : am_outer am = true -> exists ti rest,
+  deps = (ti, Inherit) :: rest /\ In (b_prelude b, ti) (ls_loaded st1).
 Proof.
-  intro Hpre. pose proof Hdeps as Hd. unfold A.imports_of in Hd. rewrite Hpre in Hd. cbn in Hd.
+  intro Hpre. pose proof Hdeps as Hd. unfold A.scope_dependencies in Hd. rewrite Hpre in Hd. cbn in Hd.
   inversion Hd as [|d [ti imp] ds rest Hhead Htail]; subst.
   cbn in Hhead. destruct Hhead as [-> Hl]. exists ti, rest. auto.
 Qed.
@@ -1285,7 +1285,7 @@ Proof.
   - intros (Hpre & tj & tm & Ht & Htm & Hx).
     destruct (li_loaded _ H1 q i Hq) as [_ (m & am'' & _ & _ & Hm' & Himp)].
     rewrite Hm in Hm'. injection Hm' as <-.
-    destruct (Himp _ _ (A.prelude_in_imports b am' Hpre)) as (j & Hj & _).
+    destruct (Himp _ _ (A.outer_scope_dependency b am' Hpre)) as (j & Hj & _).
     pose proof (add_loaded_old _ _ Hj _ Ht) as ->.
     rewrite add_old_mods in Htm; [|exact (add_old_ne _ _ Hj)].
     split; [exact Hpre|]. exists j, tm. auto.
@@ -1332,7 +1332,7 @@ Proof.
 Qed.
 
 Lemma add_imps_new : forall ns n x,
-  (exists ti imp tm, In (ti, imp) (primary_deps (am_prelude am) deps) /\ nget (ls_mods st1) ti = Some tm /\ ImpRaw tm ti imp ns n x)
+  (exists ti imp tm, In (ti, imp) (primary_deps (am_outer am) deps) /\ nget (ls_mods st1) ti = Some tm /\ ImpRaw tm ti imp ns n x)
   <-> ImpsRaw st' am ns n x.
 Proof.
   intros ns n x. unfold ImpsRaw. split.
@@ -1348,7 +1348,7 @@ Proof.
 Qed.
 
 Lemma add_globs_new : forall ns n x,
-  (exists ti imp tm, In (ti, imp) (primary_deps (am_prelude am) deps) /\ nget (ls_mods st1) ti = Some tm /\ GlobRaw tm imp ns n x)
+  (exists ti imp tm, In (ti, imp) (primary_deps (am_outer am) deps) /\ nget (ls_mods st1) ti = Some tm /\ GlobRaw tm imp ns n x)
   <-> GlobsRaw st' am ns n x.
 Proof.
   intros ns n x. unfold GlobsRaw. split.
@@ -1364,7 +1364,7 @@ Proof.
 Qed.
 
 Lemma add_prelude_new : forall ns n x,
-  DepPrelude (ls_mods st1) (am_prelude am) deps ns n x <-> PreludeRaw st' am ns n x.
+  DepPrelude (ls_mods st1) (am_outer am) deps ns n x <-> PreludeRaw st' am ns n x.
 Proof.
   intros ns n x. unfold DepPrelude, PreludeRaw. split.
   - intros (Hpre & ti & imp & rest & tm & E & Htm & Hx).
@@ -1375,7 +1375,7 @@ Proof.
     destruct (prelude_dep Hpre) as (ti & rest & Ed & Hi).
     pose proof (add_loaded_old _ _ Hi _ Ht) as ->.
     rewrite add_old_mods in Htm; [|exact (add_old_ne _ _ Hi)].
-    split; [exact Hpre|]. exists ti, (AImport (b_prelude b) None true []), rest, tm. auto.
+    split; [exact Hpre|]. exists ti, (Inherit), rest, tm. auto.
 Qed.
 
 Lemma add_rep1 : Rep m1 (fun ns n x => OwnRaw syms mi ns n x \/ ImpsRaw st' am ns n x)
@@ -1498,9 +1498,9 @@ End Add.
 
 Inductive Reach (p : string) : string -> Prop :=
 | RRefl : Reach p p
-| RStep : forall q am t imp, Reach p q -> A.module_of b q = Some am -> In (t, imp) (A.imports_of b am) -> Reach p t.
+| RStep : forall q am t imp, Reach p q -> A.module_of b q = Some am -> In (t, imp) (A.scope_dependencies b am) -> Reach p t.
 
-Lemma reach_first : forall p am tp imp q, A.module_of b p = Some am -> In (tp, imp) (A.imports_of b am) ->
+Lemma reach_first : forall p am tp imp q, A.module_of b p = Some am -> In (tp, imp) (A.scope_dependencies b am) ->
   Reach tp q -> Reach p q.
 Proof.
   intros p am tp imp q Hm Hin H. induction H as [|q am' t imp' H IH Hm' Hin'].
@@ -1529,7 +1529,7 @@ Definition LoadPost (loading : list string) (p : string) (st : load_st) (i : nat
   (forall x, In x loading -> ~ In x (keys st) -> ~ In x (keys st')).
 
 Definition go_deps (k : nat) (loading : list string) (p : string) :=
-  fix go (ds : list (string * aimport)) (st : load_st) : res (list (nat * aimport) * load_st) :=
+  fix go (ds : list (string * scope_op)) (st : load_st) : res (list (nat * scope_op) * load_st) :=
     match ds with
     | [] => Good ([], st)
     | (tp, imp) :: r =>
@@ -1573,11 +1573,11 @@ Proof.
     destruct (find_module p (b_mods b)) as [am|] eqn:Ef; [|discriminate].
     rewrite find_module_of in Ef.
     apply rbind_good in H as ([deps st1] & Hg & H).
-    change (go_deps k loading p (A.imports_of b am) st = Good (deps, st1)) in Hg.
+    change (go_deps k loading p (A.scope_dependencies b am) st = Good (deps, st1)) in Hg.
     destruct (go_deps_spec k loading p IH _ _ _ _ Hg Hi) as (L1 & M1 & F1 & R1 & N1).
     apply rbind_good in H as ([[m0 syms] next] & Hd & H).
     apply rbind_good in H as (m1 & Hl & H).
-    change (link_imports (ls_mods st1) (am_prelude am) m0 deps = Good m1) in Hl.
+    change (link_imports (ls_mods st1) (am_outer am) m0 deps = Good m1) in Hl.
     injection H as <- <-.
     assert (Hnew : ~ In p (keys st1)) by (apply (N1 p (or_introl eq_refl)); apply sassoc_none; exact Ep).
     pose proof (add_linv st1 p am deps m0 m1 syms next L1 Ef Hnew F1 Hd Hl) as L2.
@@ -1640,7 +1640,8 @@ Variable st : load_st.
 Variable e : nat.
 Hypothesis HI : LInv b st.
 Hypothesis He : In (b_entry b, e) (ls_loaded st).
-Hypothesis Hr : forall q j, In (q, j) (ls_loaded st) -> Reach b (b_entry b) q.
+Hypothesis HpreRoot : b_prelude b <> ""%string -> exists i, In (b_prelude b, i) (ls_loaded st).
+Hypothesis Hr : forall q j, In (q, j) (ls_loaded st) -> A.Loaded b q.
 Variables (R : nat -> list nat) (F : string -> nat).
 
 Let w := LoadWorld.World (ls_mods st) (ls_order st) e (ls_syms st) (ls_next_sym st) (ls_files st) (Loader.library_dir (b_prelude b)).
@@ -1659,13 +1660,12 @@ Qed.
 Lemma fin_loaded : forall p, A.Loaded b p <-> exists i, In (p, i) (ls_loaded st).
 Proof.
   intro p. split.
-  - intro H. induction H as [|p m t imp H IH Hm Hin].
+  - intro H. induction H as [|Pre|p m t imp H IH Hm Hin].
     + exists e. exact He.
+    + exact (HpreRoot Pre).
     + destruct IH as (i & Hi). destruct (li_loaded _ _ HI p i Hi) as [_ (m' & am & _ & _ & Mm & Im)].
       rewrite Hm in Mm. injection Mm as <-. destruct (Im t imp Hin) as (j & Hj & _). exists j. exact Hj.
-  - intros (i & Hi). pose proof (Hr p i Hi) as Hreach. clear Hi. induction Hreach as [|q am t imp _ IH Hm Hin].
-    + apply A.LoadEntry.
-    + eapply A.LoadImport; [exact IH | exact Hm | exact Hin].
+  - intros (i & Hi). exact (Hr p i Hi).
 Qed.
 
 Lemma fin_find : forall p i m, In (p, i) (ls_loaded st) -> nget (ls_mods st) i = Some m ->
@@ -1725,7 +1725,7 @@ Proof.
 Qed.
 
 Lemma fin_imports : forall p i am t imp, In (p, i) (ls_loaded st) -> A.module_of b p = Some am ->
-  In (t, imp) (A.imports_of b am) -> exists j tm, In (t, j) (ls_loaded st) /\ j < i /\ nget (ls_mods st) j = Some tm.
+  In (t, imp) (A.scope_dependencies b am) -> exists j tm, In (t, j) (ls_loaded st) /\ j < i /\ nget (ls_mods st) j = Some tm.
 Proof.
   intros p i am t imp Hi Hm Hin. destruct (li_loaded _ _ HI p i Hi) as [_ (m & am' & _ & _ & Mm & Im)].
   rewrite Hm in Mm. injection Mm as <-. destruct (Im t imp Hin) as (j & Hj & Hlt).
@@ -1740,7 +1740,7 @@ Proof.
   intro i. induction i as [i IH] using lt_wf_ind. intros p m am Hi Hm Hma.
   pose proof (li_tables _ _ HI p i m am Hi Hm Hma) as Rp.
   (* the targets: their exports are their tables *)
-  assert (Ht : forall t imp, In (t, imp) (A.explicit_imports am) -> exists j tm, In (t, j) (ls_loaded st) /\
+  assert (Ht : forall t imp, In (t, imp) (A.scope_links am) -> exists j tm, In (t, j) (ls_loaded st) /\
              nget (ls_mods st) j = Some tm /\
              forall ns n e0, A.w_exp W t ns n = Some e0 <-> A.Exports b W t ns n e0).
   { intros t imp Hin. destruct (fin_imports p i am t imp Hi Hma (A.explicit_in_imports b am t imp Hin)) as (j & tm & Hj & Hlt & Htm).
@@ -1827,12 +1827,12 @@ Proof.
 Qed.
 
 Lemma prelude_exports_complete : forall p i am ns n e0,
-  In (p, i) (ls_loaded st) -> A.module_of b p = Some am -> am_prelude am = true ->
+  In (p, i) (ls_loaded st) -> A.module_of b p = Some am -> am_outer am = true ->
   A.Exports b W (b_prelude b) ns n e0 ->
   exists x, PreludeRaw b st am ns n x /\ e0 = aent w x.
 Proof.
   intros p i am ns n e0 Hi Hma Hpre Hx.
-  destruct (fin_imports p i am _ _ Hi Hma (A.prelude_in_imports b am Hpre)) as (j & tm & Hj & _ & Htm).
+  destruct (fin_imports p i am _ _ Hi Hma (A.outer_scope_dependency b am Hpre)) as (j & tm & Hj & _ & Htm).
   destruct (fin_path _ j Hj) as (tm' & amt & Etm & _ & _ & Hamt).
   rewrite Htm in Etm. injection Etm as <-.
   destruct (exports_at j _ tm amt Hj Htm Hamt) as [_ T].
@@ -1965,7 +1965,7 @@ Proof.
   assert (Hs : sassoc n (tbl m false ns) = Some x)
     by (destruct ex; [apply (rep_scope _ _ _ Rp), (rep_sub _ _ _ Rp), (rep_exp _ _ _ Rp); exact Hx | exact Hx]).
   apply (rep_scope _ _ _ Rp) in Hs.
-  assert (from_import : forall t imp tj tm, In (t, imp) (A.imports_of b am) ->
+  assert (from_import : forall t imp tj tm, In (t, imp) (A.scope_dependencies b am) ->
     In (t, tj) (ls_loaded st) -> nget (ls_mods st) tj = Some tm ->
     forall ns0 k, sassoc k (tbl tm true ns0) = Some x -> LoadedEntry x).
   { intros t imp tj tm Hin Htj Htm ns0 k Read.
@@ -1982,7 +1982,7 @@ Proof.
   - destruct Hglob as (t & imp & tj & tm & Hin & Htj & Htm & Eg & Ex).
     eapply from_import; [apply A.explicit_in_imports; exact Hin|exact Htj|exact Htm|exact Ex].
   - destruct Hpre as (Enabled & tj & tm & Htj & Htm & Ex).
-    eapply from_import; [apply A.prelude_in_imports; exact Enabled|exact Htj|exact Htm|exact Ex].
+    eapply from_import; [apply A.outer_scope_dependency; exact Enabled|exact Htj|exact Htm|exact Ex].
 Qed.
 
 Definition conv_ent := aent w.
@@ -2437,14 +2437,42 @@ Proof.
   - intros s g H. rewrite nget_NE in H. discriminate.
 Qed.
 
+Lemma reach_loaded : forall b p q, A.Loaded b p -> Reach b p q -> A.Loaded b q.
+Proof.
+  intros b p q Root Path. induction Path; [exact Root|]. eapply A.LoadImport; eassumption.
+Qed.
+
+Lemma load_roots_spec : forall b e st, load_roots b = Good (e, st) ->
+  LInv b st /\ In (b_entry b, e) (ls_loaded st) /\
+  (b_prelude b <> ""%string -> exists i, In (b_prelude b, i) (ls_loaded st)) /\
+  (forall q j, In (q, j) (ls_loaded st) -> A.Loaded b q).
+Proof.
+  intros b e st Run. unfold load_roots in Run.
+  apply rbind_good in Run as (mid & First & Second).
+  assert (LInv b mid /\
+    (b_prelude b <> ""%string -> exists i, In (b_prelude b, i) (ls_loaded mid)) /\
+    (forall q j, In (q, j) (ls_loaded mid) -> A.Loaded b q)) as (Inv & Pre & Paths).
+  { destruct (String.eqb_spec (b_prelude b) ""%string) as [Empty|Nonempty].
+    - injection First as <-. split; [apply linv_init|]. split; [contradiction|intros q j []].
+    - apply rbind_good in First as ([i ls] & First & Eq). injection Eq as <-.
+      destruct (load_spec b _ _ _ _ _ _ First (linv_init b)) as (L & _ & Found & Reachable & _).
+      split; [exact L|]. split; [eauto|]. intros q j H.
+      destruct (Reachable q j H) as [[]|Path]. eapply reach_loaded; [apply A.LoadPrelude; exact Nonempty|exact Path]. }
+  destruct (load_spec b _ _ _ _ _ _ Second Inv) as (L & Ext & Found & Reachable & _).
+  split; [exact L|]. split; [exact Found|]. split.
+  - intro Nonempty. destruct (Pre Nonempty) as [i At]. exists i. now apply Ext.
+  - intros q j H. destruct (Reachable q j H) as [At|Path]; [exact (Paths q j At)|].
+    eapply reach_loaded; [apply A.LoadEntry|exact Path].
+Qed.
+
 (* Track A, step 1 of elaborate_sound: the loader's reading of a bundle
    satisfies every condition of WorldOf about names and declarations. *)
 Theorem load_world_reads : forall b w R F, load_world b = Good w -> LoaderReading b (W_read w R F).
 Proof.
   intros b w R F H. unfold load_world in H.
   apply rbind_good in H as ([e st] & Hl & H). injection H as <-.
-  destruct (load_spec b _ _ _ _ _ _ Hl (linv_init b)) as (L & _ & He & Hr & _).
-  apply (final_reading b st e L He). intros q j Hq. destruct (Hr q j Hq) as [[]|Hq']. exact Hq'.
+  destruct (load_roots_spec b _ _ Hl) as (L & He & Pre & Hr).
+  exact (final_reading b st e L He Pre Hr R F).
 Qed.
 
 (* The elaborator's entity, as the relation's. *)
@@ -2459,9 +2487,7 @@ Theorem load_world_resolves : forall b w R F, load_world b = Good w ->
 Proof.
   intros b w R F H i pa r Hi Hres. unfold load_world in H.
   apply rbind_good in H as ([e st] & Hl & H). injection H as <-.
-  destruct (load_spec b _ _ _ _ _ _ Hl (linv_init b)) as (L & _ & He & Hr & _).
-  assert (Hr' : forall q j, In (q, j) (ls_loaded st) -> Reach b (b_entry b) q)
-    by (intros q j Hq; destruct (Hr q j Hq) as [[]|Hq']; exact Hq').
+  destruct (load_roots_spec b _ _ Hl) as (L & He & Pre & Hr).
   cbn [w_order] in Hi. destruct (proj1 (li_order _ _ L i) Hi) as (p & Hp).
   destruct (li_loaded _ _ L p i Hp) as [_ (m & am & Em & Pm & _)].
   pose proof (resolve_path_agrees b st e L R F p i m pa r Hp Em Hres) as X.
@@ -2474,12 +2500,10 @@ Theorem load_world_loaded : forall b w, load_world b = Good w ->
 Proof.
   intros b w H i Hi. unfold load_world in H.
   apply rbind_good in H as ([e st] & Hl & H). injection H as <-.
-  destruct (load_spec b _ _ _ _ _ _ Hl (linv_init b)) as (L & _ & He & Hr & _).
-  assert (Hr' : forall q j, In (q, j) (ls_loaded st) -> Reach b (b_entry b) q)
-    by (intros q j Hq; destruct (Hr q j Hq) as [[]|Hq']; exact Hq').
+  destruct (load_roots_spec b _ _ Hl) as (L & He & Pre & Hr).
   cbn [w_order] in Hi. destruct (proj1 (li_order _ _ L i) Hi) as (p & Hp).
   destruct (li_loaded _ _ L p i Hp) as [_ (m & am & Em & Pm & _)].
-  rewrite (fin_get_mod b st e i m Em), Pm. apply (proj2 (fin_loaded b st e L He Hr' p)). exists i. exact Hp.
+  rewrite (fin_get_mod b st e i m Em), Pm. apply (proj2 (fin_loaded b st e L He Pre Hr p)). exists i. exact Hp.
 Qed.
 
 (* The requirements of a val, fn, method, context or functor, as the
@@ -2494,9 +2518,7 @@ Theorem load_world_assume_types : forall b w R F, load_world b = Good w ->
 Proof.
   intros b w R F H s g l s' Hsw Hsk Hg Ha. unfold load_world in H.
   apply rbind_good in H as ([e st] & Hl & H). injection H as <-.
-  destruct (load_spec b _ _ _ _ _ _ Hl (linv_init b)) as (L & _ & He & Hr & _).
-  assert (Hr' : forall q j, In (q, j) (ls_loaded st) -> Reach b (b_entry b) q)
-    by (intros q j Hq; destruct (Hr q j Hq) as [[]|Hq']; exact Hq').
+  destruct (load_roots_spec b _ _ Hl) as (L & He & Pre & Hr).
   exact (assume_type_syms_exact b st e L R F g s l s' (conj Hsw Hsk) Hg Ha).
 Qed.
 
@@ -2505,7 +2527,7 @@ Lemma load_world_ids : forall b w, load_world b = Good w ->
 Proof.
   intros b w H i g Hg. unfold load_world in H.
   apply rbind_good in H as ([e st] & Hl & H). injection H as <-.
-  destruct (load_spec b _ _ _ _ _ _ Hl (linv_init b)) as (L & _).
+  destruct (load_roots_spec b _ _ Hl) as (L & _).
   exact (proj1 (proj2 (proj2 (li_syms _ _ L i g Hg)))).
 Qed.
 
@@ -2629,7 +2651,7 @@ Theorem load_world_receiver_shape:forall b w,
 Proof.
  intros b w Load key g At;unfold load_world in Load.
  apply rbind_good in Load as([entry ls]&Run&Load);injection Load as <-.
- destruct(load_spec b _ _ _ _ _ _ Run(linv_init b))as[Inv Rest].
+ destruct(load_roots_spec b _ _ Run)as[Inv Rest].
  destruct(li_symfacts _ _ Inv key g At)as[m[path[am[Mod FactsRest]]]].
  unfold get_mod;cbn[w_mods];rewrite Mod;exact(li_receiver _ _ Inv key g At m Mod).
 Qed.

@@ -68,8 +68,9 @@ def test_full_wasi_is_available_to_compiled_programs():
             (
                 "main.moss",
                 """
-            import "wasm.moss" as w use Wasm;
-            import "wasip1.moss" use Wasi, random_get;
+            use std::wasm as w;
+            use w::Wasm;
+            use std::wasip1::{Wasi, random_get};
             assume Wasm, Wasi {
               fn main() { random_get(w::i32_zero, w::i32_one); }
             }
@@ -78,8 +79,8 @@ def test_full_wasi_is_available_to_compiled_programs():
             (
                 "unused.moss",
                 """
-            import "wasm.moss" use I32, Memory;
-            import "wasip1.moss" use random_get;
+            use std::wasm::{I32, Memory};
+            use std::wasip1::random_get;
             assume I32, Memory, random_get { fn main() {} }
         """,
             ),
@@ -246,7 +247,8 @@ def test_a_precise_wasm_reference_requires_a_base_operation():
             (
                 "main.moss",
                 """
-        import "wasm.moss" as w use Wasm, Gc, Boxed, .boxed;
+        use std::wasm as w;
+        use w::{Wasm, Gc, Boxed, .boxed};
         assume Wasm, Gc {
           fn main() {
             bind Boxed = w::I32;
@@ -513,6 +515,8 @@ assume HeldHeap {
 """,
     )
     prelude = f"{lib}/prelude.moss"
+    # The rest of the library expects the original Heap signature.
+    (repo() / prelude).write_text("")
     bytes = build_with(entry, prelude)
     assert wasmtime(wasm_file(bytes), None, []).code == 0
     reference = oracle_command(["--prelude", prelude, entry])

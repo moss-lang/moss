@@ -23,78 +23,27 @@ Fixpoint walk (fuel : nat) (read : string -> option string) (root prelude : stri
             | Some text => match Parse.parse_moss text with
                 | Sx.Bad message => Sx.Bad ("bundle: " ++ path ++ ": " ++ message)
                 | Sx.Good ast =>
-                    let wants := L.wants_prelude prelude path in
-                    let targets := map (fun i => L.resolve root prelude path (I.i_path i)) (I.f_imports ast) in
-                    walk fuel read root prelude
-                      (if wants then prelude :: (targets ++ todo) else targets ++ todo)
-                      (path :: seen) (I.AModule path wants targets ast :: acc)
+                    walk fuel read root prelude (L.targets path ast ++ todo)
+                      (path :: seen) (I.AModule path false [] ast :: acc)
                 end
             end
       end
   end.
 
-Section Sound.
-Variable read : string -> option string.
-Variables root prelude entry : string.
-
-Definition module_ok (m : I.amodule) : Prop :=
-  exists text, read (I.am_path m) = Some text /\
-    Parse.parse_moss text = Sx.Good (I.am_file m) /\
-    I.am_prelude m = L.wants_prelude prelude (I.am_path m) /\
-    I.am_targets m = map (fun i => L.resolve root prelude (I.am_path m) (I.i_path i))
-      (I.f_imports (I.am_file m)).
-
-Definition needs (m : I.amodule) := I.am_targets m ++ (if I.am_prelude m then [prelude] else []).
-Definition invariant (todo seen : list string) (acc : list I.amodule) : Prop :=
-  seen = map I.am_path acc /\ NoDup seen /\ (forall m, In m acc -> module_ok m) /\
-  (forall m path, In m acc -> In path (needs m) -> In path todo \/ In path seen) /\
-  (In entry todo \/ In entry seen).
-
-Lemma walk_sound : forall fuel todo seen acc modules,
-  walk fuel read root prelude todo seen acc = Sx.Good modules ->
-  invariant todo seen acc ->
-  NoDup (map I.am_path modules) /\ In entry (map I.am_path modules) /\
-  (forall m, In m modules -> module_ok m) /\
-  (forall m path, In m modules -> In path (needs m) -> In path (map I.am_path modules)).
+Lemma walk_sound : forall fuel read root prelude todo seen acc ms,
+  walk fuel read root prelude todo seen acc = Sx.Good ms ->
+  L.Collect read todo seen acc ms.
 Proof.
-  induction fuel as [|fuel IH]; intros todo seen acc modules Run (Names & Unique & OK & Closed & Entry);
-    cbn [walk] in Run; [discriminate|].
-  destruct todo as [|path todo].
-  - injection Run as <-. rewrite map_rev. subst seen. repeat split.
-    + apply NoDup_rev; exact Unique.
-    + destruct Entry as [[]|Entry]. rewrite <- in_rev; exact Entry.
-    + intros m Member. apply OK, in_rev; exact Member.
-    + intros m target Member Needed. apply in_rev in Member.
-      destruct (Closed m target Member Needed) as [[]|Present]. rewrite <- in_rev; exact Present.
-  - destruct (existsb (String.eqb path) seen) eqn:Seen.
-    + apply (IH _ _ _ _ Run). repeat split; auto.
-      * intros m target Member Needed. destruct (Closed m target Member Needed) as [[<-|Present]|Present]; auto.
-        right. apply existsb_exists in Seen as [present [MemberSeen Equal]].
-        apply String.eqb_eq in Equal; subst; exact MemberSeen.
-      * destruct Entry as [[<-|Present]|Present]; auto.
-        right. apply existsb_exists in Seen as [present [MemberSeen Equal]].
-        apply String.eqb_eq in Equal; subst; exact MemberSeen.
-    + destruct (read path) as [text|] eqn:Read; [|discriminate].
-      destruct (Parse.parse_moss text) as [ast|message] eqn:Parsed; [|discriminate].
-      apply (IH _ _ _ _ Run). subst seen.
-      assert (Absent : ~ In path (map I.am_path acc)).
-      { intro Present. assert (existsb (String.eqb path) (map I.am_path acc) = true).
-        { apply existsb_exists. exists path; split; [exact Present|apply String.eqb_refl]. }
-        congruence. }
-      repeat split.
-      * constructor; assumption.
-      * intros m [<-|Member]; [exists text; repeat split; assumption|apply OK; exact Member].
-      * intros m target [<-|Member] Needed.
-        -- left. unfold needs in Needed; cbn in Needed.
-           destruct (L.wants_prelude prelude path); apply in_app_or in Needed;
-             destruct Needed as [Needed|Needed]; cbn in *; intuition (auto using in_or_app).
-        -- destruct (Closed m target Member Needed) as [[<-|Present]|Present];
-             [right; left; reflexivity|left|right; right; exact Present].
-           destruct (L.wants_prelude prelude path); [right|]; apply in_or_app; right; exact Present.
-      * destruct Entry as [[<-|Present]|Present]; [right;left;reflexivity|left|right;right;exact Present].
-        destruct (L.wants_prelude prelude path); [right|]; apply in_or_app; right; exact Present.
+  induction fuel as [|fuel IH]; intros read root prelude todo seen acc ms Run; [discriminate|].
+  cbn [walk] in Run. destruct todo as [|p todo].
+  - injection Run as <-. constructor.
+  - destruct (existsb (String.eqb p) seen) eqn:Seen.
+    + apply L.Seen; [exact Seen|eapply IH; eassumption].
+    + destruct (read p) as [text|] eqn:Read; [|discriminate].
+      destruct (Parse.parse_moss text) as [f|] eqn:Parsed; [|discriminate].
+      eapply L.Fresh; [exact Seen|exact Read|exact (FrontEnd.parse_moss_sound _ _ Parsed)|].
+      eapply IH; eassumption.
 Qed.
-End Sound.
 
 Section Bounds.
 Variable snapshot : source.
@@ -120,12 +69,13 @@ End Bounds.
 
 Definition load_paths (fuel : nat) (read : string -> option string)
     (root prelude entry : string) : Sx.res I.bundle :=
-  Sx.rbind (walk fuel read root prelude [entry] [] [])
-    (fun modules => Sx.Good (I.Bundle entry prelude modules)).
+  Sx.rbind (walk fuel read root prelude (L.roots prelude entry) [] [])
+    (fun modules => match L.prepare prelude entry modules with
+      | inl b => Sx.Good b | inr msg => Sx.Bad ("bundle: " ++ msg) end).
 
 Definition load_from_at (fuel : nat) (read : string -> option string)
     (root prelude entry : string) : Sx.res I.bundle :=
-  load_paths fuel read root (L.normalize root None prelude) (L.normalize root None entry).
+  load_paths fuel read root (L.prelude_path root prelude) (L.normalize root None entry).
 
 Definition load_from := load_from_at 100000.
 
@@ -142,44 +92,28 @@ Proof.
   apply andb_true_iff in Valid as [_ Equal]. apply String.eqb_eq in Equal. exact Equal.
 Qed.
 
+Lemma prelude_normalized : forall p, L.prelude_path "/" (path_text p) = path_text p.
+Proof.
+  intro p. unfold L.prelude_path. destruct (String.eqb (path_text p) "") eqn:E.
+  - now apply String.eqb_eq in E.
+  - apply path_normalized.
+Qed.
+
 Theorem load_from_at_sound : forall fuel read root prelude entry bundle,
   load_from_at fuel read root prelude entry = Sx.Good bundle ->
   L.Bundled read root prelude entry bundle.
 Proof.
-  intros fuel read root prelude entry bundle Run.
-  unfold load_from_at, load_paths in Run.
-  set (p := L.normalize root None prelude) in *.
-  set (e := L.normalize root None entry) in *.
-  destruct (walk fuel read root p [e] [] []) as [modules|message] eqn:Walk;
-    cbn in Run; [|discriminate].
-  injection Run as <-.
-  destruct (walk_sound read root p e _ _ _ _ _ Walk) as [Unique [Entry [OK Closed]]].
-  { split; [reflexivity|]. split; [constructor|].
-    split; [intros m []|]. split; [intros m target []|].
-    left; left; reflexivity. }
-  unfold L.Bundled; cbn. fold p e. repeat split; auto.
-  intros m Member. destruct (OK m Member) as [text [Read [Parsed [Wants Targets]]]].
-  exists text, (I.am_file m). repeat split; auto.
-  - apply FrontEnd.parse_moss_sound; exact Parsed.
-  - intros target Present. apply (Closed m target Member). unfold needs. apply in_or_app; left; exact Present.
-  - intro Wanted. apply (Closed m p Member). unfold needs.
-    rewrite Wanted. apply in_or_app; right; cbn; auto.
+  intros. unfold load_from_at, load_paths in H. unfold L.Bundled.
+  destruct (walk _ _ _ _ _ _ _) as [ms|] eqn:Run in H; [|discriminate].
+  exists ms. split; [eapply walk_sound; exact Run|].
+  cbn [Sx.rbind] in H. destruct (L.prepare _ _ _) eqn:Ready in H; [|discriminate].
+  now injection H as <-.
 Qed.
 
 Theorem load_from_sound : forall read root prelude entry bundle,
   load_from read root prelude entry = Sx.Good bundle ->
   L.Bundled read root prelude entry bundle.
 Proof. exact (load_from_at_sound 100000). Qed.
-
-Local Lemma resolve_absolute_root_independent : forall root other prelude importer path,
-  L.is_abs prelude = true -> L.is_abs importer = true ->
-  L.resolve root prelude importer path = L.resolve other prelude importer path.
-Proof.
-  intros root other prelude importer path Prelude Importer.
-  unfold L.resolve. destruct (String.eqb (L.first_segment path) "." ||
-    String.eqb (L.first_segment path) "..")%bool;
-    unfold L.normalize; destruct (L.is_abs path); rewrite ?Prelude, ?Importer; reflexivity.
-Qed.
 
 Local Lemma snapshot_rows_from_modules : forall read modules,
   (forall m, In m modules ->
@@ -203,9 +137,59 @@ Proof.
         exists path. split; [now right|exact Path].
 Qed.
 
+Lemma collect_contains : forall read todo seen acc raw,
+  L.Collect read todo seen acc raw -> incl acc raw.
+Proof.
+  intros read todo seen acc raw C. induction C.
+  - intros m Member. now rewrite <- in_rev.
+  - exact IHC.
+  - intros m Member. apply IHC. now right.
+Qed.
+
+Lemma collect_paths : forall read todo seen acc raw,
+  L.Collect read todo seen acc raw ->
+  map I.am_path acc = seen -> NoDup seen ->
+  (forall p, In p seen -> exists t, read p = Some t) ->
+  NoDup (map I.am_path raw) /\ (forall p, In p (map I.am_path raw) -> exists t, read p = Some t).
+Proof.
+  intros read todo seen acc raw C. induction C; intros Paths Distinct Reads.
+  - rewrite map_rev, Paths. split; [now apply NoDup_rev|].
+    intros p Member. apply Reads. now rewrite <- in_rev in Member.
+  - now apply IHC.
+  - apply IHC.
+    + cbn. now rewrite Paths.
+    + constructor; [|assumption]. intro Member. rewrite <- not_true_iff_false in H. apply H.
+      apply existsb_exists. exists p. split; [assumption|apply String.eqb_refl].
+    + intros q [<-|Member]; eauto.
+Qed.
+
+Lemma collect_transport : forall read todo seen acc raw,
+  L.Collect read todo seen acc raw -> forall other,
+  (forall p t, In p (map I.am_path raw) -> read p = Some t -> other p = Some t) ->
+  L.Collect other todo seen acc raw.
+Proof.
+  intros read todo seen acc raw C. induction C; intros other Agree.
+  - constructor.
+  - apply L.Seen; auto.
+  - eapply L.Fresh with (text := text) (f := f); auto.
+    apply Agree; [|assumption]. apply in_map_iff. exists (I.AModule p false [] f).
+    split; [reflexivity|]. apply (collect_contains _ _ _ _ _ C). now left.
+Qed.
+
+Lemma prepare_paths : forall p e raw b,
+  L.prepare p e raw = inl b -> map I.am_path (I.b_mods b) = map I.am_path raw.
+Proof.
+  intros p e raw b Ready. unfold L.prepare in Ready.
+  destruct (if String.eqb p "" then inl [] else L.visit (List.length raw) raw "" p [])
+    as [ms|] eqn:Lib; rewrite ?Lib in Ready; [|discriminate].
+  destruct (L.visit _ _ _ _ _) in Ready; [|discriminate].
+  injection Ready as <-. cbn [L.finish I.b_mods]. rewrite map_map. apply map_ext.
+  intro m. destruct (L.at_path _ _) as [[a env]|]; reflexivity.
+Qed.
+
 Theorem load_from_snapshot_witness : forall read root prelude_in entry_in b prelude entry,
   load_from read root prelude_in entry_in = Sx.Good b ->
-  L.normalize root None prelude_in = path_text prelude ->
+  L.prelude_path root prelude_in = path_text prelude ->
   L.normalize root None entry_in = path_text entry ->
   (forall m, In m (I.b_mods b) -> canonical_path (I.am_path m) = true) ->
   (forall m text, In m (I.b_mods b) -> read (I.am_path m) = Some text ->
@@ -213,31 +197,20 @@ Theorem load_from_snapshot_witness : forall read root prelude_in entry_in b prel
   exists snapshot, L.Bundled (source_read snapshot) "/" (path_text prelude) (path_text entry) b.
 Proof.
   intros read root prelude_in entry_in b prelude entry Loaded Prelude Entry Canonical Utf8.
-  destruct (load_from_sound _ _ _ _ _ Loaded)
-    as (EntryFound & PreludeFound & Distinct & Main & Modules).
-  rewrite Prelude in PreludeFound. rewrite Entry in EntryFound.
+  pose proof (load_from_sound _ _ _ _ _ Loaded) as Bundle.
+  unfold L.Bundled in Bundle. rewrite Prelude, Entry in Bundle.
+  destruct Bundle as [raw [C Ready]].
+  destruct (collect_paths _ _ _ _ _ C eq_refl (NoDup_nil _) ltac:(intros p [])) as [Distinct Reads].
+  pose proof (prepare_paths _ _ _ _ Ready) as Names. rewrite <- Names in Distinct, Reads.
   destruct (snapshot_rows_from_modules read (I.b_mods b)) as (files & Paths & Included).
-  { intros m Member.
-    destruct (Modules m Member) as (text & ast & Read & _).
-    exists text. split; [exact Read|now apply Canonical]. }
+  { intros m Member. destruct (Reads (I.am_path m) (in_map _ _ _ Member)) as [t Read].
+    exists t. split; [exact Read|now apply Canonical]. }
   assert (Unique : NoDup (map (fun file => path_text (fst file)) files)) by now rewrite Paths.
-  exists (Source files Unique).
-  unfold L.Bundled. rewrite !path_normalized.
-  repeat split; try assumption.
-  intros m Member.
-  destruct (Modules m Member) as (text & ast & Read & Derived & File & Wants & Targets & Closed & Implicit).
-  exists text, ast.
-  assert (SnapshotRead : source_read (Source files Unique) (I.am_path m) = Some text).
-  { apply source_read_iff.
-    destruct (Included m text Member Read) as [path [Row Path]].
-    exists path. repeat split; try assumption. exact (Utf8 m text Member Read). }
-  repeat split; try assumption.
-  rewrite Targets. apply map_ext. intro import.
-  apply resolve_absolute_root_independent.
-  - rewrite PreludeFound. pose proof (path_canonical prelude) as Absolute.
-    unfold canonical_path in Absolute. now apply andb_true_iff in Absolute as [Absolute _].
-  - specialize (Canonical m Member). unfold canonical_path in Canonical.
-    now apply andb_true_iff in Canonical as [Absolute _].
+  exists (Source files Unique). unfold L.Bundled. rewrite prelude_normalized, path_normalized.
+  exists raw. split; [|exact Ready]. eapply collect_transport; [exact C|].
+  rewrite <- Names. intros p text Member Read. apply in_map_iff in Member as [m [<- Member]].
+  apply source_read_iff. destruct (Included m text Member Read) as [path [Row Path]].
+  exists path. repeat split; try assumption. exact (Utf8 m text Member Read).
 Qed.
 
 Theorem load_at_sound : forall fuel snapshot prelude entry bundle,
@@ -245,7 +218,7 @@ Theorem load_at_sound : forall fuel snapshot prelude entry bundle,
   L.Bundled (source_read snapshot) "/" (path_text prelude) (path_text entry) bundle.
 Proof.
   intros fuel snapshot prelude entry bundle Run. apply load_from_at_sound with (fuel := fuel).
-  unfold load_from_at. rewrite !path_normalized. exact Run.
+  unfold load_from_at. rewrite prelude_normalized, path_normalized. exact Run.
 Qed.
 
 Theorem load_sound : forall snapshot prelude entry bundle,
@@ -253,74 +226,30 @@ Theorem load_sound : forall snapshot prelude entry bundle,
   L.Bundled (source_read snapshot) "/" (path_text prelude) (path_text entry) bundle.
 Proof. intros; eapply load_at_sound; eassumption. Qed.
 
-Lemma next_todo_app : forall root prelude path ast todo,
-  next_todo root prelude path ast todo = next_todo root prelude path ast [] ++ todo.
+Lemma collect_complete : forall snapshot outer todo seen acc ms,
+  L.Collect (source_read snapshot) todo seen acc ms -> forall fuel,
+  work_potential snapshot todo seen < fuel ->
+  walk fuel (source_read snapshot) "/" outer todo seen acc = Sx.Good ms.
 Proof.
-  intros. unfold next_todo. destruct (L.wants_prelude prelude path);
-    cbn [List.app]; rewrite app_nil_r; reflexivity.
+  intros snapshot outer todo seen acc ms C. induction C; intros [|fuel] Enough; try lia; cbn [walk].
+  - reflexivity.
+  - rewrite H. apply IHC. unfold work_potential in *. cbn [List.length] in *. lia.
+  - pose proof (FrontEndComplete.parse_moss_complete _ _ H1) as Parsed.
+    rewrite H, H0, Parsed. apply IHC.
+    pose proof (fresh_step_decreases snapshot "/" "" p f text todo seen H H0 Parsed).
+    unfold next_todo in H2. lia.
 Qed.
 
-Section Acceptance.
-Variable snapshot : source.
-Variables root prelude : string.
-Variable paths : list string.
-Hypothesis Readable : forall path, In path paths ->
-  exists text ast, source_read snapshot path = Some text /\
-    Parse.parse_moss text = Sx.Good ast /\
-    incl (next_todo root prelude path ast []) paths.
-Local Strategy opaque [source_read Parse.parse_moss].
-
-Lemma walk_accepts_closed_witness : forall fuel todo seen acc,
-  work_potential snapshot todo seen < fuel -> incl todo paths ->
-  exists modules, walk fuel (source_read snapshot) root prelude todo seen acc = Sx.Good modules.
-Proof.
-  induction fuel as [|fuel IH]; intros todo seen acc Enough Covered; [lia|].
-  cbn [walk]. destruct todo as [|path todo]; [eexists;reflexivity|].
-  destruct (existsb (String.eqb path) seen) eqn:Seen.
-  - apply IH.
-    + unfold work_potential in *; cbn [List.length] in *; lia.
-    + intros target Member. apply Covered; right; exact Member.
-  - destruct (Readable path (Covered path (or_introl eq_refl)))
-      as [text [ast [Read [Parsed Next]]]].
-    rewrite Read, Parsed. apply IH.
-    + pose proof (fresh_step_decreases snapshot root prelude path ast text todo seen Seen Read Parsed).
-      unfold next_todo in H. lia.
-    + change (incl (next_todo root prelude path ast todo) paths).
-      rewrite next_todo_app. intros target Member. apply in_app_or in Member as [Member|Member].
-      * apply Next; exact Member.
-      * apply Covered; right; exact Member.
-Qed.
-End Acceptance.
-
-(* Completeness is existential in the output bundle. A declarative witness
-   may contain irrelevant additional modules; traversal loads only modules
-   reachable from the entry and its imports/prelude. *)
 Theorem load_complete : forall snapshot prelude entry witness,
   L.Bundled (source_read snapshot) "/" (path_text prelude) (path_text entry) witness ->
   exists bundle, load snapshot prelude entry = Sx.Good bundle.
 Proof.
-  intros snapshot prelude entry witness [Entry [Prelude [Unique [Present Modules]]]].
-  rewrite path_normalized in Entry, Prelude.
-  assert (Readable : forall path, In path (map I.am_path (I.b_mods witness)) ->
-    exists text ast, source_read snapshot path = Some text /\
-      Parse.parse_moss text = Sx.Good ast /\
-      incl (next_todo "/" (path_text prelude) path ast []) (map I.am_path (I.b_mods witness))).
-  { intros path Member. apply in_map_iff in Member as [m [Path Member]].
-    destruct (Modules m Member) as [text [ast [Read [Derived [File [Wants [Targets [Imports Needed]]]]]]]].
-    rewrite Prelude in Wants, Targets, Needed.
-    exists text, ast. split; [rewrite <- Path; exact Read|].
-    split; [apply FrontEndComplete.parse_moss_complete; exact Derived|].
-    unfold next_todo. rewrite <- Path, <- Wants, <- Targets.
-    intros target Target. destruct (I.am_prelude m) eqn:Wanted; cbn in Target.
-    - destruct Target as [<-|Target]; [apply Needed; reflexivity|].
-      rewrite app_nil_r in Target. apply Imports; exact Target.
-    - rewrite app_nil_r in Target. apply Imports; exact Target. }
-  destruct (walk_accepts_closed_witness snapshot "/" (path_text prelude)
-    (map I.am_path (I.b_mods witness)) Readable (snapshot_fuel snapshot)
-    [path_text entry] [] []) as [modules Run].
+  intros snapshot prelude entry witness Bundle. unfold L.Bundled in Bundle.
+  rewrite prelude_normalized, path_normalized in Bundle. destruct Bundle as [raw [C Ready]].
+  exists witness. unfold load, load_at, load_paths.
+  rewrite (collect_complete _ _ _ _ _ _ C).
+  - cbn [Sx.rbind]. now rewrite Ready.
   - unfold snapshot_fuel, work_potential, snapshot_paths.
-    rewrite unseen_count_nil, map_length. cbn [List.length]. lia.
-  - intros path [<-|[]]. rewrite <- Entry; exact Present.
-  - exists (I.Bundle (path_text entry) (path_text prelude) modules).
-    unfold load, load_at, load_paths. rewrite Run; reflexivity.
+    rewrite unseen_count_nil, map_length. unfold L.roots.
+    destruct (String.eqb (path_text prelude) ""); cbn [List.length]; lia.
 Qed.

@@ -1091,7 +1091,7 @@ Lemma load_world_inv : forall b w, load_world b = Good w ->
   exists ls e, LInv b ls /\ w = LoadWorld.World (ls_mods ls) (ls_order ls) e (ls_syms ls) (ls_next_sym ls) (ls_files ls) (Loader.library_dir (b_prelude b)).
 Proof.
   intros b w H. unfold load_world in H. apply rbind_good in H as ([e ls] & Hl & H). injection H as <-.
-  destruct (load_spec b _ _ _ _ _ _ Hl (linv_init b)) as (L & _). exists ls, e. split; [exact L | reflexivity].
+  destruct (load_roots_spec b _ _ Hl) as (L & _). exists ls, e. split; [exact L | reflexivity].
 Qed.
 
 Definition W0r (w : LoadWorld.world) : A.world := W_read w (fun _ => []) (fun _ => 0).

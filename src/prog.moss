@@ -676,7 +676,7 @@ assume Std {
         }
         return ();
       }
-      if k == ast::k_d_import() {
+      if ast::directive(k) {
         return ();
       }
       if k == ast::k_d_bad() {
@@ -767,12 +767,10 @@ assume Std {
       }
     }
 
-    # Wire one explicit import into scope.
-    fn link(m: Int, target: Int, alias: Int, glob: Int, uses: Int, nuses: Int) {
-      if ast::is_some(alias) {
-        bind_entry(m, ns_name(), alias, target, 1, 1);
-      }
-      if glob == 1 {
+    # Open a module or select one of its exports.
+    fn link(m: Int, target: Int, d: Int) {
+      let name = ast::b_of(d);
+      if !ast::is_some(name) {
         var i = 0;
         while i < ent_mod.length() {
           if ent_mod.get(i) == target {
@@ -785,29 +783,19 @@ assume Std {
         }
         return ();
       }
-      var i = 0;
-      while i < nuses {
-        let name = ast::use_name(uses, i);
-        let dotted = ast::use_dot(uses, i);
-        var local = ast::use_as(uses, i);
-        if !ast::is_some(local) {
-          local = name;
-        }
-        let ns = if dotted == 1 { ns_detached() } else { ns_name() };
-        let entry = find_entry(target, ns, name, true);
-        if ast::is_some(entry) {
-          bind_entry(m, ns, local, ent_to.get(entry), ent_is_module.get(entry), 1);
-        } else {
-          error(e_export(), m, name);
-        }
-        i = i + 1;
+      var local = ast::d_of(d);
+      if !ast::is_some(local) { local = name; }
+      let ns = if ast::c_of(d) == 1 { ns_detached() } else { ns_name() };
+      let entry = find_entry(target, ns, name, true);
+      if ast::is_some(entry) {
+        bind_entry(m, ns, local, ent_to.get(entry), ent_is_module.get(entry), 1);
+      } else {
+        error(e_export(), m, name);
       }
     }
 
-    # The implicit prelude fills gaps after declarations and every explicit
-    # import have been linked. Explicit globs still use strict `link`.
-    # Fallback entries are private, like other glob-imported entries.
-    fn link_prelude(m: Int, target: Int) {
+    # Fill gaps after all explicit bindings. Defaults stay private.
+    fn inherit_scope(m: Int, target: Int) {
       var i = 0;
       while i < ent_mod.length() {
         if ent_mod.get(i) == target {
@@ -834,8 +822,13 @@ assume Std {
 
     # Walk the dotless prefix to a scope entry, stopping before the final
     # detached method name when resolving a qualified method.
-    fn resolve_entry(m: Int, p: Int, len: Int, report: Bool): Int {
+    fn resolve_entry(m: Int, outer: Int, p: Int, len: Int, report: Bool): Int {
       var entry = find_entry(m, ns_name(), ast::path_at(p, 0), false);
+      if !ast::is_some(entry) {
+        if ast::is_some(outer) {
+          entry = find_entry(outer, ns_name(), ast::path_at(p, 0), true);
+        }
+      }
       if !ast::is_some(entry) {
         return ast::none();
       }
@@ -861,7 +854,7 @@ assume Std {
     }
 
     fn resolve_path_in(m: Int, p: Int, report: Bool): Int {
-      let entry = resolve_entry(m, p, ast::path_len(p), report);
+      let entry = resolve_entry(m, ast::none(), p, ast::path_len(p), report);
       if ast::is_some(entry) {
         if ent_is_module.get(entry) == 0 {
           return ent_to.get(entry);
@@ -876,7 +869,7 @@ assume Std {
       if len == 1 {
         return lookup(m, ns_detached(), ast::path_at(p, 0));
       }
-      let here = resolve_entry(m, p, len - 1, false);
+      let here = resolve_entry(m, ast::none(), p, len - 1, false);
       if ast::is_some(here) {
         if ent_is_module.get(here) == 1 {
           let entry = find_entry(ent_to.get(here), ns_detached(), ast::path_last(p), true);
@@ -888,45 +881,16 @@ assume Std {
       ast::none()
     }
 
-    fn starts_with(p: String, prefix: String): Bool {
-      if p.length() < prefix.length() {
-        return false;
-      }
-      str_eq(p.slice(0, prefix.length()), prefix)
-    }
-
-    # The standard library does not auto-import itself.
-    fn wants_prelude(path: String): Bool {
-      if pinfo.length() == 0 {
-        false
-      } else if str_eq(path, pinfo.get(0)) {
-        false
-      } else {
-        !starts_with(path, dir_of(pinfo.get(0)))
-      }
-    }
-
-    # Where an import points (D64). A path whose first segment is `.` or
-    # `..` is relative to the importing file. Other paths start in the
-    # prelude's directory. Without a prelude there is no library to look in.
-    fn resolve(base: String, rel: String): String {
-      if pinfo.length() == 0 {
-        return canon(base, rel);
-      }
-      var len = 0;
-      while len < rel.length() {
-        if rel.get(len) == char::slash {
-          if seg_dots(rel, 0, len, 1) {
-            return canon(base, rel);
-          }
-          if seg_dots(rel, 0, len, 2) {
-            return canon(base, rel);
-          }
-          return canon(pinfo.get(0), rel);
+    fn open_module(m: Int, outer: Int, d: Int) {
+      let path = ast::a_of(d);
+      let entry = resolve_entry(m, outer, path, ast::path_len(path), false);
+      if ast::is_some(entry) {
+        if ent_is_module.get(entry) == 1 {
+          link(m, ent_to.get(entry), d);
+          return ();
         }
-        len = len + 1;
       }
-      canon(pinfo.get(0), rel)
+      error(e_module(), m, ast::path_at(path, ast::path_len(path) - 1));
     }
 
     # Loading. Depth first, because a module links its imports and an
@@ -956,7 +920,7 @@ assume Std {
         mnroots.set(m, roots.length());
       }
 
-      fn load(m: Int) {
+      fn load(m: Int, outer: Int) {
         if mstate.get(m) == 2 {
           return ();
         }
@@ -967,35 +931,32 @@ assume Std {
         mstate.set(m, 1);
         parse_module(m);
         declare(m);
-        var prelude = ast::none();
-        if wants_prelude(module_path(m)) {
-          prelude = add_module(pinfo.get(0));
-          load(prelude);
-        }
+        # Bind every file alias before processing uses in source order.
         var i = 0;
         while i < root_count(m) {
           let d = root_at(m, i);
           if ast::kind_of(d) == ast::k_d_import() {
-            load(add_module(resolve(module_path(m), ast::imp_text(d))));
+            let target = add_module(canon(module_path(m), ast::imp_text(d)));
+            load(target, outer);
+            let saved = location.read();
+            location.write(d + 1);
+            bind_entry(m, ns_name(), ast::b_of(d), target, 1, ast::c_of(d));
+            location.write(saved);
           }
           i = i + 1;
         }
         i = 0;
         while i < root_count(m) {
           let d = root_at(m, i);
-          if ast::kind_of(d) == ast::k_d_import() {
+          if ast::kind_of(d) == ast::k_d_use() {
             let saved = location.read();
             location.write(d + 1);
-            link(
-              m, find_module(resolve(module_path(m), ast::imp_text(d))),
-              ast::imp_alias(d), ast::imp_star(d),
-              ast::imp_uses(d), ast::imp_nuses(d)
-            );
+            open_module(m, outer, d);
             location.write(saved);
           }
           i = i + 1;
         }
-        if ast::is_some(prelude) { link_prelude(m, prelude); }
+        if ast::is_some(outer) { inherit_scope(m, outer); }
         mstate.set(m, 2);
       }
 
@@ -1007,7 +968,12 @@ assume Std {
           pinfo.push(canon(root, prelude));
         }
         let m = add_module(canon(root, entry));
-        load(m);
+        var outer = ast::none();
+        if pinfo.length() > 0 {
+          outer = add_module(pinfo.get(0));
+          load(outer, ast::none());
+        }
+        load(m, outer);
         m
       }
     }

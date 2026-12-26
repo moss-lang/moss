@@ -1761,27 +1761,46 @@ assume Std {
 
     # Declarations.
 
-    fn parse_import(): Int {
+    fn parse_directive(out: IntList, is_use: Bool) {
       let start = tstart.read();
       let before = errs.read();
-      let node = parse_import_inner();
-      # Recovery must not send a rejected path to the loader.
-      if errs.read() != before {
-        return ast::located(ast::node0(ast::k_d_bad()), start, previous_end.read());
+      let pending = int_list();
+      if is_use {
+        parse_use(pending);
+      } else {
+        parse_import(pending, out.length());
       }
-      ast::located(node, start, previous_end.read())
+      expect(tk_semi());
+      # Commit the entire group together. Recovery must never load a
+      # rejected path or introduce a partial list of bindings.
+      if errs.read() != before {
+        out.push(ast::located(ast::node0(ast::k_d_bad()), start, previous_end.read()));
+        return ();
+      }
+      var i = 0;
+      while i < pending.length() {
+        out.push(ast::located(pending.get(i), start, previous_end.read()));
+        i = i + 1;
+      }
     }
 
-    fn parse_import_inner(): Int {
+    fn parse_import(pending: IntList, index: Int) {
       var text = lexer::src.slice(0, 0);
       if here(tk_str()) {
         if lexer::src.get(tstart.read()) != char::quote { fail_expected(tk_str()); }
         # The token's span covers the quotes; the path is inside them.
         let s = tstart.read() + 1;
         text = lexer::src.slice(s, tend.read() - s - 1);
-        if text.length() > 0 {
-          if text.get(0) == char::slash { fail_expected(tk_str()); }
+        var valid = false;
+        if text.length() >= 2 {
+          if text.get(0) == char::dot {
+            valid = text.get(1) == char::slash;
+            if text.get(1) == char::dot {
+              if text.length() >= 3 { valid = text.get(2) == char::slash; }
+            }
+          }
         }
+        if !valid { fail_expected(tk_str()); }
         advance();
       } else {
         fail_expected(tk_str());
@@ -1789,42 +1808,71 @@ assume Std {
       var alias = ast::none();
       if accept(tk_as()) {
         alias = take_name();
+        pending.push(ast::make_import(text, alias, 1));
+        if !accept(tk_use()) { return (); }
+      } else {
+        expect(tk_use());
+        # The first expanded directive's index is unique in this file.
+        let cs = int_list();
+        push_string(cs, "%import");
+        push_name_index(cs, index);
+        alias = intern::intern_chars(cs);
+        pending.push(ast::make_import(text, alias, 0));
       }
-      var star = 0;
-      let xs = int_list();
-      if accept(tk_use()) {
-        if accept(tk_star()) {
-          star = 1;
-        } else {
-          loop {
-            if here(tk_semi()) {
-              break;
-            }
-            if here(tk_eof()) {
-              break;
-            }
-            var dotted = 0;
-            if accept(tk_dot()) {
-              dotted = 1;
-            }
-            let nm = take_name();
-            var renamed = ast::none();
-            if accept(tk_as()) {
-              accept(tk_dot());
-              renamed = take_name();
-            }
-            xs.push(nm);
-            xs.push(dotted);
-            xs.push(renamed);
-            if !accept(tk_comma()) {
-              break;
-            }
-          }
-        }
+      let prefix = int_list();
+      prefix.push(alias);
+      let path = ast::path_of(prefix);
+      if accept(tk_star()) {
+        open_all(pending, path);
+      } else {
+        parse_use_list(pending, path, tk_semi());
       }
-      expect(tk_semi());
-      let n = xs.length() / 3;
-      ast::make_import(text, alias, star, ast::commit(xs), n)
+    }
+
+    fn parse_use(pending: IntList) {
+      let detached = accept(tk_dot());
+      let prefix = int_list();
+      prefix.push(take_name());
+      expect(tk_colon_colon());
+      while here(tk_name()) {
+        if peek2() != tk_colon_colon() { break; }
+        prefix.push(take_name());
+        advance();
+      }
+      let path = ast::path_of(prefix);
+      if detached {
+        parse_use_item(pending, path, 1);
+      } else if accept(tk_star()) {
+        open_all(pending, path);
+      } else if accept(tk_lbrace()) {
+        parse_use_list(pending, path, tk_rbrace());
+        expect(tk_rbrace());
+      } else {
+        parse_use_item(pending, path, 0);
+      }
+    }
+
+    fn open_all(pending: IntList, path: Int) {
+      pending.push(ast::node4(ast::k_d_use(), path, ast::none(), 0, ast::none()));
+    }
+
+    fn parse_use_list(pending: IntList, path: Int, close: Int) {
+      loop {
+        let dot = if accept(tk_dot()) { 1 } else { 0 };
+        parse_use_item(pending, path, dot);
+        if !accept(tk_comma()) { break; }
+        if here(close) { break; }
+      }
+    }
+
+    fn parse_use_item(pending: IntList, path: Int, dot: Int) {
+      let item = take_name();
+      var rename = ast::none();
+      if accept(tk_as()) {
+        if dot == 1 { expect(tk_dot()); }
+        rename = take_name();
+      }
+      pending.push(ast::node4(ast::k_d_use(), path, item, dot, rename));
     }
 
     fn parse_fn(): Int {
@@ -2071,9 +2119,6 @@ assume Std {
     }
 
     fn parse_decl_inner(): Int {
-      if accept(tk_import()) {
-        return parse_import();
-      }
       if accept(tk_assume()) {
         return parse_assume();
       }
@@ -2139,6 +2184,15 @@ assume Std {
       tok2.write(ast::none());
       tend.write(0);
       advance();
+      loop {
+        if accept(tk_import()) {
+          parse_directive(out, false);
+        } else if accept(tk_use()) {
+          parse_directive(out, true);
+        } else {
+          break;
+        }
+      }
       parse_decls(out, tk_eof());
     }
   }

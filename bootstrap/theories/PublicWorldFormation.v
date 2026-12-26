@@ -48,7 +48,7 @@ Proof.
   - destruct Os as [p ns n e Ex|p m t imp ns n e M I _ Ex].
     + exact (exports_good _ _ _ _ Ex Lp).
     + apply (exports_good _ _ _ _ Ex). eapply LoadImport; [exact Lp|exact M|apply explicit_in_imports; exact I].
-  - apply (exports_good _ _ _ _ Ex). eapply LoadImport; [exact Lp|exact M|apply prelude_in_imports; exact Pre].
+  - apply (exports_good _ _ _ _ Ex). eapply LoadImport; [exact Lp|exact M|apply outer_scope_dependency; exact Pre].
 Qed.
 
 Lemma resolve_rest_good : forall segs e e', Good e -> resolve_rest W e segs = Some e' -> Good e'.

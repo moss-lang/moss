@@ -198,53 +198,76 @@ grammar production uses them yet. ([D68] gave them their productions.)
 
 ## 3. Modules, imports, and scope
 
-**[D8] DECIDED.** A module is a source file. `import` is the only inter-file
-mechanism:
+**[D8] DECIDED.** A module is a source file. Its header consists of
+`import` and `use` directives, followed by the module's declarations.
 
 ```moss
-import "./lex.moss" as lexer;          # qualified access: lexer::lex
-import "./token.moss" use Eof, Name;   # unqualified names into file scope
-import "./prelude.moss" use *;         # glob (used by src/main.moss)
-import "./wasip1.moss" as wasi use Wasi;  # both at once
-import "./ops.moss" use .m as .m1;     # rename, detached names included ([D44])
+import "./lex.moss" as lexer;
+import "../ops.moss" as ops;
+use lexer::lex;
+use .ops::step as .next;
+use std::wasi as host;
+use host::WasiStd;
+use std::num::*;
 ```
 
-`as` binds a module alias usable with `::`; `use` copies specific names (or
-all exported names, with `*`) into the importing file's scope. Importing is a
-pure scoping construct with no context effect: importing an abstract symbol
-does not provide it. The glob form must be added to the grammar (syntax.md's
-**Import** lacks `*`).
+An `import` gives a file a module alias. It is the only directive that
+loads a file. Its path must start with `./` or `../` and is relative to
+the importing file ([D64]). Bind all aliases and local declarations first.
+Then process each `use` in source order. Look up the first module name in
+the current scope and follow the remaining segments through exports.
+Every segment of the prefix must denote a module. Here `host` is available
+to the next directive because the preceding one selected it from `std`.
+Neither directive provides an abstract symbol in the contextual scope.
 
-**[D9] DECIDED (exports).** Every top-level declaration of a module is
-exported; there is no visibility control yet. `use *` imports all of them.
-Names a module itself imported are *not* re-exported by `use *` (no transitive
-glob), but can be re-exported deliberately the way `src/prelude.moss` does —
-a file consisting only of imports, whose own importers then `use *` it.
-(That pattern only works if plain `use` — as opposed to `use *` — *does*
-re-export; so the rule is: explicit `use` names become part of the module's
-exports, glob imports do not.)
+The parser expands a list from left to right. For example,
+`use std::wasm::{Wasm, I32, I64};` selects all three names from
+`std::wasm`. A single detached selection puts the dot before the whole
+path, as in `use .std::num::add;`. Inside braces each dot belongs to
+its own item, as in `use std::num::{.add, .sub as .minus};`. A glob
+stands alone. A combined directive expands as follows.
 
-**[D46] DECIDED (module aliases are exports).** hello.md's story requires
-the prelude to provide `char` as a *module* (`char::H`); the prelude spells
-that `import "./char.moss" as char;`. So an `as` alias is an export of the
-declaring module, like an explicit `use` name and unlike a glob ([D9]) —
-aliases are deliberate, named acts. Consequence: `use x` where the exporter's
-`x` is an alias imports the alias.
+```moss
+import "./geometry.moss" as geo use Point, distance as dist;
+# expands to
+import "./geometry.moss" as geo;
+use geo::Point;
+use geo::distance as dist;
+```
+
+Omitting `as geo` in the combined form gives the selections a fresh,
+private module name that source code cannot spell. For example,
+`import "./geometry.moss" use Point;` exports only `Point` and
+`import "./geometry.moss" use *;` contributes no exports.
+
+**[D9] DECIDED (exports).** A module exports its own named declarations,
+explicit file aliases and individual selections under their local spellings.
+A glob such as `use std::num::*;` adds the target's exports to local scope
+only. A later named selection can re-export the same entry. Missing
+selections are errors.
+
+**[D46] DECIDED (module aliases are exports).** Both `import` and a
+named `use` can introduce a module alias. The [prelude](../../lib/prelude.moss)
+exports the [library index](../../lib/library.moss) as `std` and selects
+`std::char` as `char`. Both `char::H` and `std::char::H` reach the same
+declaration. Other modules such as `std::wasi` need no bare alias.
 
 **[D44] DECIDED (import collisions and qualified method calls).** From the
 designer, closing [D36]'s leftover (b). Imports may not place two
 *different* entries under one local name:
 
 ```moss
-import "./a.moss" use .m;
-import "./b.moss" use .m;   # error: two symbols, one local name
+import "./a.moss" as a;
+import "./b.moss" as b;
+use .a::m;
+use .b::m;   # error: two symbols, one local name
 ```
 
 There are two namespaces, dotted and dotless. Detached methods occupy the
 dotted namespace. Dotless entries can denote declarations or module aliases,
 and the same collision rule applies to both kinds of entry. The escape
-hatches are module aliases (`import "./b.moss" as b;`) and renaming in the
-use list (`use .m as .m1` — the dot is part of a detached name's spelling
+hatches are module aliases (`import "./b.moss" as b;`) and renaming in a
+selection (`use .b::m as .m1` — the dot is part of a detached name's spelling
 and the rename keeps it). A detached method reached through a module alias
 is called with a qualified name: `x.b::m()`, which parses as
 `x . (b::m) ()` because `::` binds more tightly than `.`. So the shadowing
@@ -566,7 +589,7 @@ different symbols"). Nothing hit it until lib/wasm.moss gained an import.
 The loader now canonicalizes: relative paths resolve against a root (the
 working directory, or one the caller supplies), `.` and `..` collapse, and
 the result is the module's identity. The prelude is canonicalized the same
-way, or it fails to recognize itself and imports itself.
+way, so both roots share a single module cache.
 
 **[D43] DECIDED (consistent merging).** From notes.md's answer to Q6. A
 context carries at most one binding per key (one `A.gimme`, one `T`, ...),
@@ -1379,7 +1402,7 @@ decisions above are confirmed.
 
 - `docs/reference/syntax.md`: keyword list ([D3]); no literals ([D4]); add
   `match`/`loop`/`break`/`return`/`unit` productions and union/never types
-  ([D15], [D34]); add `use *` ([D8]); drop declaration-site Needs and
+  ([D15], [D34]); add `use m::*` ([D8]); drop declaration-site Needs and
   `static` ([D14]); drop **Bind** from **Expr** ([D25]); cut the
   bind-returning forms ([D29]), all operator expression productions ([D33]),
   `for` ([D31]), and bracket bindings in `assume` items ([D24] — assume
@@ -1822,22 +1845,20 @@ later as pure sugar, provided `(a, b)` is not given another meaning
 first. The same change finished records in both back ends, which [D59]
 had laid out but neither compiled in full.
 
-**[D64] DECIDED by the designer (bare import paths name library files).**
-Every import path was relative to the importing file, so the only way to
-reach the standard library was to walk up to it — `"../lib/wasi.moss"` —
-which works only for programs that sit inside a copy of this repository.
-A program elsewhere had to keep its own copy of `lib/` beside it, and a
-symlink would not do, because the compiler sees one preopened directory
-under WASI. The driver already knows where the library is: it finds the
-prelude, beside the entry file or installed, to pass it as argument zero
-(not beside the entry file any more: see the amendment below).
-Import paths must be relative. The parser rejects a leading `/`. A first
-segment of `.` or `..` selects the importing file's directory. Other paths
-start in the prelude's directory, so `import "wasi.moss"` names the
-library's `wasi.moss` from any file. Identity is still the canonical path
-([D56]), so a library file reached both ways is one module. A run without
-a prelude (only test harnesses do that) has no library and resolves bare
-paths relative to the importing file.
+**[D64] DECIDED (relative imports and the standard library).**
+The prelude and entry file are the two roots of the import graph.
+Load the prelude and all its transitive dependencies with an empty outer
+scope. Then load the entry and its dependencies with the prelude's
+exports as a fallback. Each normalized path identifies a single module
+([D56]). A file reached in both phases retains its original scope.
+A file beside the prelude can therefore inherit the prelude, and a
+dependency of the prelude elsewhere gets no implicit names. Disabling
+the prelude leaves just the entry root, with an empty outer scope.
+
+Every `import` quotes a path beginning with `./` or `../`. For a library
+operation use a qualified name such as `std::wasi::WasiStd`, or introduce
+a local spelling with `use std::wasi::WasiStd;`. The compiler has no
+special search rule for library imports.
 
 *Amended (November 2026), DECIDED by the designer: the library is the
 compiler's own.* The driver no longer looks for a prelude
@@ -5071,8 +5092,8 @@ vs structure, D54 method providers keep the nominal wrapper (lifted
 for anonymous providers by D70), D55 functors
 as their own declaration applied with `bind`, D61 how a method call
 finds its method, D62 provisions keyed by the receiver's identity, D63
-tuple and record products, D64 bare import paths name library
-files, D65 bare block expressions, D66 binding a fn to a contextual fn
+tuple and record products, D64 relative imports and library
+access through `std`, D65 bare block expressions, D66 binding a fn to a contextual fn
 captures it at the bind, D67 f32/f64 are scalars, with the float half of
 `Wasm`, and an abstract `Float` in `Std` provided at f64, with no
 formatting, D68 operators as calls of `num.moss`'s methods under a
@@ -5188,8 +5209,8 @@ and explicit imports. Import order does not choose a winner.
 Only names absent from that ordinary scope are supplied by the implicit
 prelude. These fallback names are not re-exported. An explicit named import
 of a prelude name is still an explicit import and can be re-exported under
-D9. An explicit `import "prelude.moss" use *` is an ordinary glob import,
-not the implicit fallback, and retains ordinary import collision checks.
+D9. An explicit glob such as `use std::base::*;` retains ordinary
+collision checks.
 
 This resolves the shadowing question recorded after D61 and amends D44's
 application to implicit prelude imports. In particular, a local `type Base;`

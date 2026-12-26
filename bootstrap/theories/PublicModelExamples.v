@@ -57,7 +57,7 @@ Proof.
   - exfalso. exact (Absent inner Inner).
 Qed.
 Example an_unbound_name_uses_the_prelude : forall b W p m ns n outer,
-  module_of b p = Some m -> am_prelude m = true ->
+  module_of b p = Some m -> am_outer m = true ->
   Exports b W (b_prelude b) ns n outer ->
   (forall inner, ~ OrdinaryScope b W p ns n inner) -> InScope b W p ns n outer.
 Proof. intros. eapply ScPrelude; eassumption. Qed.
@@ -107,7 +107,7 @@ Definition never_source :=
 Definition never_read (p : string) :=
   if String.eqb p "/lib/main.moss" then Some never_source else None.
 Example actual_elaborator_rejects_bare_never_return :
-  match Parse.load never_read "/" "/lib/prelude.moss" "/lib/main.moss" with
+  match Parse.load never_read "/" "/lib/main.moss" "/lib/main.moss" with
   | Sx.Good bundle => EaMain.elaborate bundle
   | Sx.Bad message => EaBase.Err message
   end = EaBase.Err "/lib/main.moss: `return` with no value, but the function returns `|`".

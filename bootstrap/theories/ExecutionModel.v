@@ -1401,33 +1401,35 @@ Definition opt_fits (t : ty) (exp : option ty) : Prop :=
 (* V.1 The static world: what each symbol is, what each name denotes        *)
 (* ======================================================================== *)
 
-(* The modules of a bundle, and the imports of one (the prelude first, when
-   the module wants it, as an unqualified glob import). *)
+(* The source graph follows only ImportFile. Checking a module also
+   needs the exports read by its uses and its outer scope, if any.
+   Inherit is a scheduling prerequisite and never contributes an export. *)
 Definition module_of (b : bundle) (p : string) : option amodule :=
   find (fun m => String.eqb (am_path m) p) (b_mods b).
 
-Definition explicit_imports (m : amodule) : list (string * aimport) :=
-  combine (am_targets m) (f_imports (am_file m)).
+Definition scope_links (m : amodule) : list (string * scope_op) :=
+  am_links m.
 
-Definition imports_of (b : bundle) (m : amodule) : list (string * aimport) :=
-  (if am_prelude m then [(b_prelude b, AImport (b_prelude b) None true [])] else [])
-  ++ combine (am_targets m) (f_imports (am_file m)).
+Definition scope_dependencies (b : bundle) (m : amodule) : list (string * scope_op) :=
+  (if am_outer m then [(b_prelude b, Inherit)] else [])
+  ++ am_links m.
 
 Lemma explicit_in_imports : forall b m t imp,
-  In (t, imp) (explicit_imports m) -> In (t, imp) (imports_of b m).
+  In (t, imp) (scope_links m) -> In (t, imp) (scope_dependencies b m).
 Proof.
-  intros b m t imp H. unfold imports_of, explicit_imports in *.
+  intros b m t imp H. unfold scope_dependencies, scope_links in *.
   apply in_or_app. right. exact H.
 Qed.
 
-Lemma prelude_in_imports : forall b m, am_prelude m = true ->
-  In (b_prelude b, AImport (b_prelude b) None true []) (imports_of b m).
-Proof. intros b m H. unfold imports_of. rewrite H. left. reflexivity. Qed.
+Lemma outer_scope_dependency : forall b m, am_outer m = true ->
+  In (b_prelude b, Inherit) (scope_dependencies b m).
+Proof. intros b m H. unfold scope_dependencies. rewrite H. left. reflexivity. Qed.
 
 Inductive Loaded (b : bundle) : string -> Prop :=
 | LoadEntry : Loaded b (b_entry b)
+| LoadPrelude : b_prelude b <> ""%string -> Loaded b (b_prelude b)
 | LoadImport : forall p m t imp,
-    Loaded b p -> module_of b p = Some m -> In (t, imp) (imports_of b m) -> Loaded b t.
+    Loaded b p -> module_of b p = Some m -> In (t, imp) (scope_dependencies b m) -> Loaded b t.
 
 (* A declaration together with where it is: its module and the assume
    items enclosing it, outermost first ([D20]: requirements nest by union). *)
@@ -1504,19 +1506,19 @@ Inductive Exports (b : bundle) (W : world) : string -> nspace -> name -> ent -> 
     w_decl W s = Some d -> d_mod d = p -> filed_name (d_ast d) = Some (ns, n) ->
     Exports b W p ns n (ESym s)
 | ExUse : forall p m t imp u e ns,
-    module_of b p = Some m -> In (t, imp) (explicit_imports m) -> i_glob imp = false ->
+    module_of b p = Some m -> In (t, imp) (scope_links m) -> i_glob imp = false ->
     In u (i_uses imp) ->
     ns = (if u_dot u then NSDetached else NSName) ->
     Exports b W t ns (u_name u) e ->
     Exports b W p ns (match u_alias u with Some (_, a) => a | None => u_name u end) e
 | ExAlias : forall p m t imp a,
-    module_of b p = Some m -> In (t, imp) (explicit_imports m) -> i_alias imp = Some a ->
+    module_of b p = Some m -> In (t, imp) (scope_links m) -> i_alias imp = Some a ->
     Exports b W p NSName a (EMod t).
 
 Inductive OrdinaryScope (b : bundle) (W : world) : string -> nspace -> name -> ent -> Prop :=
 | ScExported : forall p ns n e, Exports b W p ns n e -> OrdinaryScope b W p ns n e
 | ScGlob : forall p m t imp ns n e,
-    module_of b p = Some m -> In (t, imp) (explicit_imports m) -> i_glob imp = true ->
+    module_of b p = Some m -> In (t, imp) (scope_links m) -> i_glob imp = true ->
     Exports b W t ns n e -> OrdinaryScope b W p ns n e.
 
 (* The prelude contributes only where no declaration or explicit import
@@ -1525,7 +1527,7 @@ Inductive InScope (b : bundle) (W : world) : string -> nspace -> name -> ent -> 
 | ScPrimary : forall p ns n e,
     OrdinaryScope b W p ns n e -> InScope b W p ns n e
 | ScPrelude : forall p m ns n e,
-    module_of b p = Some m -> am_prelude m = true ->
+    module_of b p = Some m -> am_outer m = true ->
     Exports b W (b_prelude b) ns n e ->
     (forall e', ~ OrdinaryScope b W p ns n e') -> InScope b W p ns n e.
 
@@ -1534,15 +1536,15 @@ Inductive InScope (b : bundle) (W : world) : string -> nspace -> name -> ent -> 
    not depend on the priority rules used to select that binding. *)
 Lemma scope_exports : forall b W p ns n e, InScope b W p ns n e ->
   Exports b W p ns n e \/ exists m t imp, module_of b p = Some m /\
-    In (t, imp) (imports_of b m) /\ Exports b W t ns n e.
+    In (t, imp) (scope_dependencies b m) /\ Exports b W t ns n e.
 Proof.
   intros b W p ns n e H. destruct H as [p ns n e Hordinary | p m ns n e Hm Hpre Hexp Hnone].
   - destruct Hordinary as [p ns n e Hexp | p m t imp ns n e Hm Hin Hg Hexp].
     + left. exact Hexp.
     + right. exists m, t, imp. split; [exact Hm|].
       split; [apply explicit_in_imports; exact Hin|exact Hexp].
-  - right. exists m, (b_prelude b), (AImport (b_prelude b) None true []).
-    split; [exact Hm|]. split; [apply prelude_in_imports; exact Hpre|exact Hexp].
+  - right. exists m, (b_prelude b), Inherit.
+    split; [exact Hm|]. split; [apply outer_scope_dependency; exact Hpre|exact Hexp].
 Qed.
 
 (* Path resolution: the first segment in scope, the rest through exports. *)
@@ -1637,9 +1639,9 @@ Definition RelevanceClosed (W : world) (R : nat -> list nat) : Prop :=
 
 (* The conditions on a reading W of b. *)
 Record WorldOf (b : bundle) (W : world) : Prop := {
-  (* imports are acyclic and every module imported is in the bundle *)
+  (* Every scope dependency is available earlier in the checking order. *)
   wo_acyclic : exists rank : string -> nat, forall p m t imp,
-      Loaded b p -> module_of b p = Some m -> In (t, imp) (imports_of b m) ->
+      Loaded b p -> module_of b p = Some m -> In (t, imp) (scope_dependencies b m) ->
       module_of b t <> None /\ rank t < rank p;
   (* every symbol is a declaration of the bundle, and every declaration is
      exactly one symbol (0 is never a symbol: records use it, V.0) *)

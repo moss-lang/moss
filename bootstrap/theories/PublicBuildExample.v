@@ -17,7 +17,7 @@ Definition main_body := ABlock [] None.
 Definition main_decl := Decl "/lib/main.moss" (ADFn RPlain "main" [] None (Some main_body)) [].
 Definition main_file := AFile [] [d_ast main_decl].
 Definition main_module := AModule "/lib/main.moss" false [] main_file.
-Definition main_bundle := Bundle "/lib/main.moss" "/lib/prelude.moss" [main_module].
+Definition main_bundle := Bundle "/lib/main.moss" "/lib/main.moss" [main_module].
 Definition scope (p : string) (ns : nspace) (n : string) : option ent :=
   if String.eqb p "/lib/main.moss" then
     match ns with NSName => if String.eqb n "main" then Some (ESym 1) else None | _ => None end
@@ -33,7 +33,7 @@ Proof. intros s d H. cbn in H. destruct (Nat.eqb s 1) eqn:E; [|discriminate].
 Qed.
 Lemma loaded_main : forall p, Loaded main_bundle p -> p = "/lib/main.moss".
 Proof.
-  intros p H. induction H as [|p m t imp Loaded IH Read Import]; [reflexivity|].
+  intros p H. induction H as [|Pre|p m t imp Loaded IH Read Import]; try reflexivity.
   subst p. cbn in Read. injection Read as <-. contradiction.
 Qed.
 Lemma declared_main : Declared main_bundle main_decl.
@@ -263,22 +263,19 @@ Qed.
 
 Definition main_text := "fn main() {}".
 Definition entry : file_path := AbsolutePath "/lib/main.moss" eq_refl.
-Definition prelude : file_path := AbsolutePath "/lib/prelude.moss" eq_refl.
+Definition prelude : file_path := AbsolutePath "/lib/main.moss" eq_refl.
 Definition main_source : source.
 Proof.
   refine (Source [(entry, main_text)] _).
   repeat constructor; simpl; tauto.
 Defined.
 Lemma main_bundled : Loader.Bundled (source_read main_source) "/"
-    "/lib/prelude.moss" "/lib/main.moss" main_bundle.
+    "/lib/main.moss" "/lib/main.moss" main_bundle.
 Proof.
-  split; [reflexivity|]. split; [reflexivity|]. split.
-  - constructor; [simpl;tauto|constructor].
-  - split; [simpl;auto|]. intros m [<-|[]]. exists main_text, main_file.
-    split; [reflexivity|]. split.
-    + apply FrontEnd.parse_moss_sound. vm_compute. reflexivity.
-    + split; [reflexivity|]. split; [reflexivity|]. split; [reflexivity|].
-      split; [intros t H; contradiction|intros H;discriminate].
+  exists [main_module]. split; [|reflexivity].
+  eapply Loader.Fresh with (text := main_text) (f := main_file); try reflexivity.
+  - apply FrontEnd.parse_moss_sound. vm_compute. reflexivity.
+  - apply Loader.Seen; [reflexivity|constructor].
 Qed.
 Example public_build_is_inhabited : PublicModelExamples.Model.Builds prelude main_source entry PublicModelExamples.unit_program.
 Proof. exists main_bundle, world_main. split; [exact main_bundled|]. split; [exact main_elaborates|exact main_linked]. Qed.

@@ -269,15 +269,9 @@ Fixpoint pr_sx (x : sx) (acc : list string) {struct x} : list string :=
 Definition print_sx (x : sx) : string := String.concat "" (pr_sx x []).
 
 (* ######################################################################## *)
-(* Bundles (py/bundle.py; collect.Loader's normalize, resolve, wants_prelude) *)
-(* ######################################################################## *)
+(* The textual bundle adapter carries source directives unchanged. *)
+Record lmod := LMod { lm_path : string; lm_dump : sx }.
 
-(* normalize, resolve and wants_prelude are ExecutionModel.Loader's. *)
-
-Record lmod := LMod { lm_path : string; lm_wants : bool; lm_targets : list string; lm_dump : sx }.
-
-(* bundle.py's walk: a stack, the entry first; after a module, its imports
-   (first import on top), and then the prelude on top if it wants it. *)
 Fixpoint walk (fuel : nat) (read : string -> option string) (root prelude : string)
   (todo seen : list string) (acc : list lmod) : res (list lmod) :=
   match fuel with
@@ -294,11 +288,8 @@ Fixpoint walk (fuel : nat) (read : string -> option string) (root prelude : stri
           | Bad m => Bad ("bundle: " ++ p ++ ": " ++ m)
           | Good f =>
               if SourceNames.wf_names f then
-              let w := wants_prelude prelude p in
-              let ts := map (fun i => resolve root prelude p (i_path i)) (f_imports f) in
-              let todo := app ts todo in
-              let todo := if w then prelude :: todo else todo in
-              walk fuel read root prelude todo (p :: seen) (LMod p w ts (dump_file f) :: acc)
+              walk fuel read root prelude (app (targets p f) todo) (p :: seen)
+                (LMod p (dump_file f) :: acc)
               else Bad ("bundle: " ++ p ++ ": names cannot be represented in the AST dump")
           end
       end
@@ -306,15 +297,14 @@ Fixpoint walk (fuel : nat) (read : string -> option string) (root prelude : stri
 
 Definition bundle_sx (entry prelude : string) (ms : list lmod) : sx :=
   SL false (SA "bundle" :: SA entry :: SA prelude ::
-            map (fun m => SL false [SA "module"; SA (lm_path m); SA (if lm_wants m then "1" else "0");
-                                    SL false (map SA (lm_targets m)); lm_dump m]) ms).
+            map (fun m => SL false [SA "module"; SA (lm_path m); lm_dump m]) ms).
 
 (* the bundle, as Elab.elaborate_sx reads it, for an entry file *)
 Definition load_bundle (read : string -> option string) (root prelude_in entry_in : string)
   : res (string * string * list lmod) :=
-  let prelude := normalize root None prelude_in in
+  let prelude := prelude_path root prelude_in in
   let entry := normalize root None entry_in in
-  let* ms := walk 100000 read root prelude [entry] [] [] in
+  let* ms := walk 100000 read root prelude (roots prelude entry) [] [] in
   Good (entry, prelude, ms).
 
 (* The bundle the elaborator reads, as Part VI's LOADER states it: the
@@ -338,9 +328,7 @@ Definition nl : string := String.String "010"%char "".
 
 Definition print_bundle (entry prelude : string) (ms : list lmod) : string :=
   let head := "(bundle " ++ quote entry ++ " " ++ quote prelude in
-  let mods := flat_map (fun m => [nl; "(module " ++ quote (lm_path m) ++ " " ++
-                                  (if lm_wants m then "1" else "0") ++ " (" ++
-                                  String.concat " " (map quote (lm_targets m)) ++ ")" ++ nl;
+  let mods := flat_map (fun m => [nl; "(module " ++ quote (lm_path m) ++ nl;
                                   print_sx (lm_dump m); ")"]) ms in
   String.concat "" (head :: app mods [")" ++ nl]).
 

@@ -51,30 +51,30 @@ Set Implicit Arguments.
 (* Imports. *)
 
 Lemma explicit_in_imports : forall b m t imp,
-  In (t, imp) (explicit_imports m) -> In (t, imp) (imports_of b m).
+  In (t, imp) (scope_links m) -> In (t, imp) (scope_dependencies b m).
 Proof.
-  intros b m t imp H. unfold imports_of, explicit_imports in *.
+  intros b m t imp H. unfold scope_dependencies, scope_links in *.
   apply in_or_app. right. exact H.
 Qed.
 
-Lemma prelude_in_imports : forall b m, am_prelude m = true ->
-  In (b_prelude b, AImport (b_prelude b) None true []) (imports_of b m).
-Proof. intros b m H. unfold imports_of. rewrite H. left. reflexivity. Qed.
+Lemma outer_scope_dependency : forall b m, am_outer m = true ->
+  In (b_prelude b, Inherit) (scope_dependencies b m).
+Proof. intros b m H. unfold scope_dependencies. rewrite H. left. reflexivity. Qed.
 
 (* Every visible binding still originates in an export, either here or
    in a dependency. Clients that only need declaration provenance need
    not depend on the priority rules used to select that binding. *)
 Lemma scope_exports : forall b W p ns n e, InScope b W p ns n e ->
   Exports b W p ns n e \/ exists m t imp, module_of b p = Some m /\
-    In (t, imp) (imports_of b m) /\ Exports b W t ns n e.
+    In (t, imp) (scope_dependencies b m) /\ Exports b W t ns n e.
 Proof.
   intros b W p ns n e H. destruct H as [p ns n e Hordinary | p m ns n e Hm Hpre Hexp Hnone].
   - destruct Hordinary as [p ns n e Hexp | p m t imp ns n e Hm Hin Hg Hexp].
     + left. exact Hexp.
     + right. exists m, t, imp. split; [exact Hm|].
       split; [apply explicit_in_imports; exact Hin|exact Hexp].
-  - right. exists m, (b_prelude b), (AImport (b_prelude b) None true []).
-    split; [exact Hm|]. split; [apply prelude_in_imports; exact Hpre|exact Hexp].
+  - right. exists m, (b_prelude b), Inherit.
+    split; [exact Hm|]. split; [apply outer_scope_dependency; exact Hpre|exact Hexp].
 Qed.
 
 (* Ascending lists, as in SigOutside. *)

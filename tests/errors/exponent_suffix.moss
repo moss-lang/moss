@@ -1,9 +1,9 @@
 # D68: `1ex` is no exponent, since no digit follows the `e`, so it is a
 # literal running straight into a name.
-import "wasi.moss" use WasiStd;
-import "wasistd.moss" use Branch;
-import "wasm.moss" use Wasm;
-import "wasip1.moss" use WasiCore;
+use std::wasi::WasiStd;
+use std::wasistd::Branch;
+use std::wasm::Wasm;
+use std::wasip1::WasiCore;
 
 assume Std {
   fn run() {

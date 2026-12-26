@@ -306,7 +306,7 @@ Fixpoint link_uses (m : gmod) (target : gmod) (us : list ause) : res gmod :=
       link_uses m' target rest
   end.
 
-Definition link (m : gmod) (target : gmod) (tidx : nat) (imp : aimport) : res gmod :=
+Definition link (m : gmod) (target : gmod) (tidx : nat) (imp : scope_op) : res gmod :=
   let* m1 :=
     match i_alias imp with
     | Some a => export_dotless m a (EMod tidx)
@@ -318,14 +318,14 @@ Definition link (m : gmod) (target : gmod) (tidx : nat) (imp : aimport) : res gm
     Good (with_names m1 nm dt (gm_exp_dotless m1) (gm_exp_detached m1))
   else link_uses m1 target (i_uses imp).
 
-(* Explicit imports remain strict. The implicit prelude is linked last
+(* Explicit bindings remain strict. The outer scope fills gaps last
    using left-biased lookup, without changing what the module exports. *)
 Definition prelude_fallback (m defaults : gmod) : gmod :=
   with_names m (gm_dotless m +++ gm_exp_dotless defaults)
                (gm_detached m +++ gm_exp_detached defaults)
                (gm_exp_dotless m) (gm_exp_detached m).
 
-Fixpoint link_modules (mods : nmap gmod) (m : gmod) (ds : list (nat * aimport)) : res gmod :=
+Fixpoint link_modules (mods : nmap gmod) (m : gmod) (ds : list (nat * scope_op)) : res gmod :=
   match ds with
   | [] => Good m
   | (ti, imp) :: rest =>
@@ -335,11 +335,11 @@ Fixpoint link_modules (mods : nmap gmod) (m : gmod) (ds : list (nat * aimport)) 
       end
   end.
 
-Definition primary_deps (has_prelude : bool) (ds : list (nat * aimport)) :=
+Definition primary_deps (has_prelude : bool) (ds : list (nat * scope_op)) :=
   if has_prelude then tl ds else ds.
 
 Definition link_imports (mods : nmap gmod) (has_prelude : bool)
-    (m : gmod) (ds : list (nat * aimport)) : res gmod :=
+    (m : gmod) (ds : list (nat * scope_op)) : res gmod :=
   let* primary := link_modules mods m (primary_deps has_prelude ds) in
   if has_prelude then
     match ds with
@@ -385,12 +385,12 @@ Fixpoint load (fuel : nat) (b : bundle) (loading : list string) (p : string) (st
             | None => Bad (p ++ ": no such file")
             | Some am =>
                 let f := am_file am in
-                let deps0 := (if am_prelude am
-                              then [(b_prelude b, AImport (b_prelude b) None true [])]
-                              else []) +++ combine (am_targets am) (f_imports f) in
+                let deps0 := (if am_outer am
+                              then [(b_prelude b, Inherit)]
+                              else []) +++ am_links am in
                 (* load the dependencies, in order *)
-                let fix go (ds : list (string * aimport)) (st : load_st)
-                    : res (list (nat * aimport) * load_st) :=
+                let fix go (ds : list (string * scope_op)) (st : load_st)
+                    : res (list (nat * scope_op) * load_st) :=
                   match ds with
                   | [] => Good ([], st)
                   | (tp, imp) :: r =>
@@ -401,7 +401,7 @@ Fixpoint load (fuel : nat) (b : bundle) (loading : list string) (p : string) (st
                 let* (deps, st1) := go deps0 st in
                 let mi := ls_next_mod st1 in
                 let* (m0, syms, next) := declare mi p f (ls_syms st1) (ls_next_sym st1) in
-                let* m1 := link_imports (ls_mods st1) (am_prelude am) m0 deps in
+                let* m1 := link_imports (ls_mods st1) (am_outer am) m0 deps in
                 Good (mi, LSt ((p, mi) :: ls_loaded st1) (nset (ls_mods st1) mi m1)
                               (nset (ls_files st1) mi f)
                               (ls_order st1 +++ [mi]) syms next (S mi))
@@ -409,8 +409,14 @@ Fixpoint load (fuel : nat) (b : bundle) (loading : list string) (p : string) (st
       end
   end.
 
+Definition load_roots (b : bundle) : res (nat * load_st) :=
+  let initial := LSt [] NE NE [] NE 1 0 in
+  let* st := if String.eqb (b_prelude b) "" then Good initial
+             else let* (_, st) := load 10000 b [] (b_prelude b) initial in Good st in
+  load 10000 b [] (b_entry b) st.
+
 Definition load_world (b : bundle) : res world :=
-  let* (e, st) := load 10000 b [] (b_entry b) (LSt [] NE NE [] NE 1 0) in
+  let* (e, st) := load_roots b in
   Good (World (ls_mods st) (ls_order st) e (ls_syms st) (ls_next_sym st) (ls_files st) (Loader.library_dir (b_prelude b))).
 
 (* ---- resolution (collect.resolve_path, resolve_detached) ---- *)

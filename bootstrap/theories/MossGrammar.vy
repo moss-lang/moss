@@ -20,10 +20,12 @@ Local Open Scope string_scope.
 
 %start <checked afile> file
 
-%type <checked aimport> import_decl
+%type <checked header_group> import_decl
 %type <name> alias dot_alias
-%type <bool * list ause> uses
-%type <ause> use_item
+%type <path> use_prefix
+%type <list (option ause)> selections
+%type <list ause> items(use_item) nonempty_items(use_item)
+%type <ause> use_item plain_item detached_item
 %type <nat * path> path
 %type <reference> type_ref
 %type <expr_reference> expression_ref
@@ -90,17 +92,15 @@ Local Open Scope string_scope.
 %type <option (checked (list (list (spec * option aexpr))))> functor_body
 
 %type <option name> maybe(alias) maybe(dot_alias) maybe(method_name)
-%type <option (bool * list ause)> maybe(uses)
 %type <sapp> maybe(app)
 %type <option (nat * aty)> maybe(annotation) maybe(equation_rhs)
 %type <option (checked aexpr)> maybe(alternative) maybe(value_initializer)
 %type <option parens> maybe(arguments)
 %type <option (list name)> maybe(listed_names)
-%type <list (checked aimport)> many(import_decl)
+%type <list (checked header_group)> many(import_decl)
 %type <list (checked adecl)> many(decl)
 %type <list (form -> form)> many(suffix)
 %type <list (checked (list (spec * option aexpr)))> many(bind)
-%type <list ause> items(use_item) nonempty_items(use_item)
 %type <list (path * spec)> items(app_binding) nonempty_items(app_binding)
 %type <list aty> items(moss_type) nonempty_items(moss_type)
 %type <list (name * aty)> items(type_field) nonempty_items(type_field)
@@ -134,25 +134,40 @@ nonempty_items(X):
 
 file:
 | is = many(import_decl) ds = many(decl) EOF
-  { let! imports := check_list is in check_map (AFile imports) (check_list ds) }
+  { let! groups := check_list is in check_map (AFile (expand_header 0 groups)) (check_list ds) }
 
 import_decl:
-| IMPORT s = STRING a = maybe(alias) u = maybe(uses) SEMI
-  { let '(glob, us) := match u with Some u => u | None => (false, []) end in
-    let path := Syntax.string_value (Syntax.tx s) in
-    if String.prefix "/" path then Invalid "import paths must be relative" (Syntax.toff s)
-    else Checked (AImport path a glob us) }
+| IMPORT s = STRING a = alias SEMI { import_group s (Some a) [] }
+| IMPORT s = STRING a = maybe(alias) USE us = selections SEMI { import_group s a us }
+| USE p = use_prefix u = plain_item SEMI
+  { Checked (fun _ : nat => [UseFrom p (Some u)]) }
+| USE DOT p = use_prefix u = detached_item SEMI
+  { Checked (fun _ : nat => [UseFrom p (Some u)]) }
+| USE p = use_prefix STAR SEMI
+  { Checked (fun _ : nat => [UseFrom p None]) }
+| USE p = use_prefix LBRACE us = nonempty_items(use_item) RBRACE SEMI
+  { Checked (fun _ : nat => uses_from p (map (@Some ause) us)) }
 
 alias:
 | AS n = NAME { Syntax.tx n }
 
-uses:
-| USE STAR { (true, []) }
-| USE us = items(use_item) { (false, us) }
+use_prefix:
+| n = NAME COLON_COLON { [Syntax.tx n] }
+| p = use_prefix n = NAME COLON_COLON { List.app p [Syntax.tx n] }
+
+selections:
+| STAR { [None] }
+| us = nonempty_items(use_item) { map (@Some ause) us }
 
 use_item:
+| u = plain_item { u }
+| DOT u = detached_item { u }
+
+plain_item:
 | n = NAME a = maybe(alias) { AUse false (Syntax.tx n) (option_map (fun x => (false, x)) a) }
-| DOT n = NAME a = maybe(dot_alias) { AUse true (Syntax.tx n) (option_map (fun x => (true, x)) a) }
+
+detached_item:
+| n = NAME a = maybe(dot_alias) { AUse true (Syntax.tx n) (option_map (fun x => (true, x)) a) }
 
 dot_alias:
 | AS DOT n = NAME { Syntax.tx n }

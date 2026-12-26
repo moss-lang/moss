@@ -1,5 +1,5 @@
 (* ElabWorld's `bundle_world`, computed (vm_compute) on two small programs
-   in a library directory (no prelude), loaded as the oracle loads files
+   with the entry as the prelude, loaded as the oracle loads files
    (Parse.load). The first has a reading; the second's tag lists a type
    its nesting does not require (D73), so it has none. *)
 From Stdlib Require Import List String.
@@ -32,7 +32,7 @@ Definition read_one (text : string) (p : string) : option string :=
   if String.eqb p "/lib/main.moss" then Some text else None.
 
 Definition load_one (text : string) : res Input.bundle :=
-  Parse.load (read_one text) "/" "/lib/prelude.moss" "/lib/main.moss".
+  Parse.load (read_one text) "/" "/lib/main.moss" "/lib/main.moss".
 
 Definition bundle_of (r : res Input.bundle) : Input.bundle :=
   match r with Good b => b | Bad _ => Input.Bundle "" "" [] end.

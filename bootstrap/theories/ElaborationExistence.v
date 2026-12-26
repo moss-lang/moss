@@ -371,20 +371,22 @@ Qed.
    files by the acyclicity rank, then enumerate declarations in those files. *)
 Local Definition imports_from (b : bundle) (p : string) : list string :=
   match module_of b p with
-  | Some m => map fst (imports_of b m)
+  | Some m => map fst (scope_dependencies b m)
   | None => []
   end.
 
 Local Fixpoint paths_through (b : bundle) (n : nat) : list string :=
   match n with
-  | 0 => [b_entry b]
+  | 0 => b_entry b :: (if String.eqb (b_prelude b) ""%string then [] else [b_prelude b])
   | S k => let earlier := paths_through b k in earlier ++ flat_map (imports_from b) earlier
   end.
 
 Local Lemma paths_sound : forall b n p, In p (paths_through b n) -> Loaded b p.
 Proof.
   intros b n; induction n as [|n IH]; simpl; intros p Member.
-  - destruct Member as [<-|[]]. constructor.
+  - destruct Member as [<-|Member]; [constructor|].
+    destruct (String.eqb_spec (b_prelude b) ""%string); [contradiction|].
+    destruct Member as [<-|[]]. apply LoadPrelude. assumption.
   - apply in_app_or in Member as [Earlier|Next]; [auto|].
     apply in_flat_map in Next as (q & Earlier & Import).
     unfold imports_from in Import. destruct (module_of b q) eqn:Module; [|contradiction].
@@ -403,11 +405,13 @@ Local Lemma paths_complete : forall b W, WorldOf b W ->
   exists ps, forall p, In p ps <-> Loaded b p.
 Proof.
   intros b W World. destruct (@wo_acyclic b W World) as [rank Rank].
-  exists (paths_through b (rank (b_entry b))). intro p. split; [apply paths_sound|].
+  exists (paths_through b (rank (b_entry b) + rank (b_prelude b))). intro p. split; [apply paths_sound|].
   intro LoadedP.
-  assert (Bounded : exists n, (n + rank p <= rank (b_entry b)) /\ In p (paths_through b n)).
-  { induction LoadedP as [|p m t imp LoadedP [n [Bound Earlier]] Module Import].
-    - exists 0. cbn. auto.
+  assert (Bounded : exists n, (n + rank p <= rank (b_entry b) + rank (b_prelude b)) /\ In p (paths_through b n)).
+  { induction LoadedP as [|Pre|p m t imp LoadedP [n [Bound Earlier]] Module Import].
+    - exists 0. split; [lia|now left].
+    - exists 0. split; [lia|]. cbn [paths_through]. right.
+      destruct (String.eqb_spec (b_prelude b) ""%string); [contradiction|now left].
     - exists (S n). split.
       + specialize (Rank p m t imp LoadedP Module Import). lia.
       + cbn [paths_through]. apply in_or_app; right. apply in_flat_map.

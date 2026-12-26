@@ -1,9 +1,9 @@
-import "float.moss" use Floats;
-import "wasi.moss" use WasiStd;
-import "wasistd.moss" use Branch, WasiFloats, WasiFloats32;
-import "int.moss" use Int;
-import "wasm.moss" use Wasm, I32;
-import "wasip1.moss" use WasiCore;
+use std::float::Floats;
+use std::wasi::WasiStd;
+use std::wasistd::{Branch, WasiFloats, WasiFloats32};
+use std::int::Int;
+use std::wasm::{Wasm, I32};
+use std::wasip1::WasiCore;
 
 # D78: an abstract functor whose result holds types. `Fast` promises
 # `Floats` — the type `Float` and everything over

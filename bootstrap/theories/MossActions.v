@@ -25,6 +25,25 @@ Fixpoint check_list {A} (xs : list (checked A)) : checked (list A) :=
   | x :: xs => let! a := x in check_map (cons a) (check_list xs)
   end.
 
+(* One source directive can expand to several core directives. Index
+   generated names by their position in the expanded header, as in syntax.moss. *)
+Definition header_group := nat -> list directive.
+Fixpoint expand_header (n : nat) (groups : list header_group) : list directive :=
+  match groups with
+  | [] => []
+  | g :: gs => let ds := g n in app ds (expand_header (n + List.length ds) gs)
+  end.
+
+Definition uses_from (p : path) (items : list (option ause)) := map (UseFrom p) items.
+Definition import_group (s : token) (alias : option name) (items : list (option ause))
+    : checked header_group :=
+  let q := string_value (tx s) in
+  if orb (String.prefix "./" q) (String.prefix "../" q)
+  then Checked (fun i =>
+    let x := match alias with Some a => a | None => "%import" ++ show_nat i end in
+    ImportFile q x :: uses_from [x] items)
+  else Invalid "import paths must start with ./ or ../" (toff s).
+
 Definition check_optional {A} (x : option (checked A)) : checked (option A) :=
   match x with None => Checked None | Some x => check_map Some x end.
 

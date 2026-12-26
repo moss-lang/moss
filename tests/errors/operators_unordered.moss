@@ -1,9 +1,9 @@
 # D68: `&` and `|` are not ordered with each other, so mixing them
 # without parentheses is a syntax error rather than a guess.
-import "wasi.moss" use WasiStd;
-import "wasistd.moss" use Branch;
-import "wasm.moss" use Wasm;
-import "wasip1.moss" use WasiCore;
+use std::wasi::WasiStd;
+use std::wasistd::Branch;
+use std::wasm::Wasm;
+use std::wasip1::WasiCore;
 
 assume Std {
   fn run() {

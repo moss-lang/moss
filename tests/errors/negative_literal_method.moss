@@ -1,9 +1,9 @@
 # D68: `-1.abs()` would mean `-(1.abs())`, since a method call binds
 # tighter than `-`; nobody means that, so it is refused.
-import "wasi.moss" use WasiStd;
-import "wasistd.moss" use Branch;
-import "wasm.moss" use Wasm;
-import "wasip1.moss" use WasiCore;
+use std::wasi::WasiStd;
+use std::wasistd::Branch;
+use std::wasm::Wasm;
+use std::wasip1::WasiCore;
 
 assume Std {
   fn run() {

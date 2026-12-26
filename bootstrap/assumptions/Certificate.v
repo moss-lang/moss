@@ -191,7 +191,7 @@ Import Audit.Input AuditBase.Semantics.
 Theorem concrete_pipeline_sound_from_bodies : BootstrapSound.BodiesSound ->
   forall read cwd prelude_in entry_in bundle world program prelude entry initial tbl ftbl fuel result,
   SnapshotLoader.load_from read cwd prelude_in entry_in = Sx.Good bundle ->
-  Audit.Loader.normalize cwd None prelude_in = path_text prelude ->
+  Audit.Loader.prelude_path cwd prelude_in = path_text prelude ->
   Audit.Loader.normalize cwd None entry_in = path_text entry ->
   (forall m, List.In m (b_mods bundle) -> canonical_path (am_path m) = true) ->
   (forall m text, List.In m (b_mods bundle) -> read (am_path m) = Some text ->

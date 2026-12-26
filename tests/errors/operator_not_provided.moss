@@ -1,9 +1,9 @@
 # D68: `c + c` is `c.add(c)`, so at a type whose context provides no
 # `.add` it is exactly the error calling the method is.
-import "wasi.moss" use WasiStd;
-import "wasistd.moss" use Branch;
-import "wasm.moss" use Wasm;
-import "wasip1.moss" use WasiCore;
+use std::wasi::WasiStd;
+use std::wasistd::Branch;
+use std::wasm::Wasm;
+use std::wasip1::WasiCore;
 
 assume Std {
   fn run() {

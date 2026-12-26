@@ -158,10 +158,10 @@ def test_hello_world():
     assert oracle_run(entry, [], prelude=reference_example_prelude()) == expected
 
 
-def test_errors__absolute_import_paths():
-    for path in ("/lib/int.moss", "//lib/int.moss", "/"):
+def test_errors__non_relative_import_paths():
+    for path in ("/lib/int.moss", "//lib/int.moss", "/", "int.moss", "dir/file", ".", "..", ""):
         entry = source(f'import "{path}" as ints;\nfn main() {{}}')
-        report, _ = refused(entry, "import paths must be relative")
+        report, _ = refused(entry, "import paths must start with ./ or ../")
         assert report == f"!G {entry}\n", report
 
 
@@ -760,11 +760,8 @@ def test_operators__an_operator_the_context_lacks_is_the_method_call_error():
     assert op[1] == call[1], "the oracle's messages"
 
 
-# `+` is num.moss's `.add` even where no `.add` is in scope: a file
-# beside the library gets no prelude, and this one imports no
-# detached `.add` — yet its `+` is provided by `Std` as usual. The
-# library is copied to a scratch directory so that the file can sit
-# beside it, with that copy's prelude given to both runners.
+# Even beside the prelude, operators resolve to the canonical method
+# when the prelude does not select that name.
 def test_operators__the_symbol_is_fixed_not_looked_up_by_name():
     plus = """import "./std.moss" use Std, putchar;
 import "./int.moss" use one;
@@ -779,6 +776,8 @@ assume Std {
 
     def library(text):
         files = [(name, read(name)) for name in moss_files("lib")]
+        files = [(n, src.replace(".add, .sub", ".sub") if n == "lib/prelude.moss" else src)
+                 for n, src in files]
         files.append(("lib/plus.moss", std_main(text)))
         directory = sources(files)
         return f"{directory}/lib/plus.moss", f"{directory}/lib/prelude.moss"
