@@ -146,7 +146,7 @@ Proof.
            injection Run as <-. eapply TyType; eassumption.
         -- apply rbind_ok in Run as [d [Declaration Run]].
            destruct (d_ast d) as [items declarations|name|name body|name parameters arity payload|name|name value_type initial|
-             receiver name parameters result body|name items|name parameters arguments results body] eqn:Ast;
+             receiver name parameters result body|name items|name parameters arguments results body| |] eqn:Ast;
              try discriminate.
            apply rbind_ok in Run as [bindings [Brackets Run]].
            eapply TyAlias; [exact Resolve|exact (decl_of_sound _ _ Declaration)|exact Ast|
@@ -194,7 +194,7 @@ Proof.
   intros fuel symbol tm this signature Run. unfold sig_of in Run.
   apply rbind_ok in Run as [d [Declaration Run]].
   destruct (d_ast d) as [items declarations|name|name body|name parameters arity payload|name|name value_type initial|
-    receiver name parameters result body|name items|name parameters arguments results body] eqn:Ast;
+    receiver name parameters result body|name items|name parameters arguments results body| |] eqn:Ast;
     try discriminate.
   apply rbind_ok in Run as [parameter_types [Parameters Run]].
   apply rbind_ok in Run as [result_type [Result Run]]. injection Run as <-.
@@ -232,7 +232,7 @@ Theorem method_named_sound : forall p receiver name method,
   method_named W p receiver name = Some method -> MethodNamed W p receiver name method.
 Proof.
   intros p receiver name method Run. unfold method_named in Run.
-  destruct (w_attached W receiver name) as [attached|] eqn:AttachedMethod.
+  destruct (w_attached W receiver (Lexical.label name)) as [attached|] eqn:AttachedMethod.
   - injection Run as <-. left. exact AttachedMethod.
   - right. split.
     + intros other Found. unfold Attached in Found. rewrite AttachedMethod in Found. discriminate.
@@ -255,7 +255,7 @@ Theorem payload_of_sound : forall fuel symbol arguments payload,
 Proof.
   intros fuel symbol arguments payload Run. unfold payload_of in Run.
   apply rbind_ok in Run as [d [Declaration Run]].
-  destruct (d_ast d) as [| | |name params arity syntax|name| | | |] eqn:Ast; try discriminate.
+  destruct (d_ast d) as [| | |name params arity syntax|name| | | | | |] eqn:Ast; try discriminate.
   - apply rbind_ok in Run as [checked [Checked Run]].
     eapply PayTag; [exact (decl_of_sound _ _ Declaration)|rewrite Ast; reflexivity|].
     exact (ty_of_sound _ _ _ _ _ _ Run).
@@ -281,7 +281,7 @@ Proof.
       injection Item as <-. split; reflexivity. }
     destruct (w_decl W receiver) as [d|] eqn:Declaration.
     + destruct (d_ast d) as [items declarations|name|name body|name parameters arity syntax|name|name value_type initial|
-        rcvr name parameters result body|name items|name parameters inputs outputs body] eqn:Ast.
+        rcvr name parameters result body|name items|name parameters inputs outputs body | |] eqn:Ast.
       all: try solve [exact (ty_of_sound _ _ _ _ _ _ Run)].
       all: destruct (kind_is W receiver DKType) eqn:Kind; [discriminate|].
       all: apply rbind_ok in Run as [arguments [Read Run]]; injection Run as <-;

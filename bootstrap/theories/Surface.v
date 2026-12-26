@@ -39,6 +39,13 @@ Inductive apat : Type :=
 | APTag  : path -> apat -> option (option nat) -> apat
 | APRec  : option path -> list (name * option apat) -> apat.
 
+(* A named `use` item: (dotted, name), and its alias if any. *)
+Record ause := AUse { u_dot : bool; u_name : name; u_alias : option (bool * name) }.
+
+Inductive directive :=
+| ImportFile (file : string) (alias : name)
+| UseFrom (prefix : path) (item : option ause).
+
 Inductive aexpr : Type :=
 | AEUnit | AEThis
 | AEPath   : path -> sapp -> aexpr
@@ -65,7 +72,8 @@ with astmt : Type :=
 | ASBind   : list (spec * option aexpr) -> astmt
 | ASWhile  : aexpr -> ablock -> astmt
 | ASLoop   : ablock -> astmt
-| ASExpr   : aexpr -> astmt.
+| ASExpr   : aexpr -> astmt
+| ASUse    : directive -> astmt.
 
 Inductive fnrecv : Type := RPlain | RDetached | RAttached (r : name).
 
@@ -93,7 +101,20 @@ Inductive adecl : Type :=
 (* brackets P(F) (D84 rule 1; None: unbracketed, the 61b7b76 syntax), args,
    result, and the body: None for an abstract functor (D78) *)
 | ADFunctor : name -> option (list name) -> list spec -> list spec
-              -> option (list (list (spec * option aexpr))) -> adecl.
+              -> option (list (list (spec * option aexpr))) -> adecl
+(* Parsed only. The loader resolves lexical uses before world formation. *)
+| ADUse : directive -> adecl
+| ADScopedFunctor : name -> list spec -> list spec -> list astmt -> adecl.
+
+Definition parsed_functor (n : name) (ps : option (list name)) (args results : list spec)
+    (body : option (list astmt)) :=
+  match body with
+  | None => ADFunctor n ps args results None
+  | Some ss =>
+      if forallb (fun s => match s with ASBind _ => true | _ => false end) ss
+      then ADFunctor n ps args results (Some (map (fun s => match s with ASBind bs => bs | _ => [] end) ss))
+      else ADScopedFunctor n args results ss
+  end.
 
 (* [D90], rule B: the references an equation's side writes, each as an
    unbracketed item: its head, and the right sides of its brackets (not
@@ -130,13 +151,6 @@ Definition aitem_specs (it : aitem) : list spec :=
 Definition ctx_specs (its : list citem) : list spec :=
   flat_map (fun it => match it with CISpec s => [s] | CIEq _ _ => [] end) its.
 
-(* A named `use` item: (dotted, name), and its alias if any. *)
-Record ause := AUse { u_dot : bool; u_name : name; u_alias : option (bool * name) }.
-
-Inductive directive :=
-| ImportFile (file : string) (alias : name)
-| UseFrom (prefix : path) (item : option ause).
-
 Record afile := AFile { f_directives : list directive; f_decls : list adecl }.
 
 Definition file_paths (f : afile) : list string :=
@@ -144,7 +158,8 @@ Definition file_paths (f : afile) : list string :=
 
 (* Resolved scope operations. LoadFile loads a dependency without exporting a name.
    Inherit schedules the outer scope before checking the application. *)
-Inductive scope_op := Inherit | LoadFile | BindModule (x : name) | OpenAll | Pick (u : ause).
+Inductive scope_op := Inherit | LoadFile | BindModule (x : name) | OpenAll | Pick (u : ause) | LocalPick (u : ause).
+Definition i_private op := match op with LocalPick u => [u] | _ => [] end.
 Definition i_alias op := match op with BindModule x => Some x | _ => None end.
 Definition i_glob op := match op with OpenAll => true | _ => false end.
 Definition i_uses op := match op with Pick u => [u] | _ => [] end.

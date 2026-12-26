@@ -111,7 +111,7 @@ Proof.
   all: destruct (nmem symbol stack); [contradiction|].
   all: destruct (w_decl W symbol) as [d|] eqn:Declaration; [|contradiction].
   all: destruct (d_ast d) as [items declarations|name|name body|name parameters arity payload|name|name value_type initial|
-    receiver name parameters result body|name items|name parameters arguments results body] eqn:Ast;
+    receiver name parameters result body|name items|name parameters arguments results body | |] eqn:Ast;
     try contradiction.
   all: apply in_flat_map in Present as [sp [Member Present]];
     apply in_flat_map; exists sp; split; [exact Member|exact (IH more Le' _ _ _ _ Present)].

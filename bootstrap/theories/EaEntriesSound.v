@@ -49,7 +49,7 @@ Proof.
         destruct (resolve_sym W p pa) as [symbol|] eqn:Resolve; [|discriminate]. cbn [rbind] in Run.
         apply rbind_ok in Run as [d [Declaration Run]]. apply decl_of_sound in Declaration.
         destruct (d_ast d) as [items declarations|name|name syntax|name parameters arity payload|name|name value_type initial|
-          receiver name parameters result body|name items|name parameters arguments results body] eqn:Ast;
+          receiver name parameters result body|name items|name parameters arguments results body | |] eqn:Ast;
           try discriminate.
         -- destruct application; [discriminate|]. cbn [rbind] in Run. injection Run as <- <-.
            eapply IEType; [exact Resolve|]. unfold kind_sym. rewrite Declaration. cbn. rewrite Ast. reflexivity.

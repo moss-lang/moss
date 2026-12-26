@@ -135,7 +135,7 @@ Proof.
   destruct (resolve_sym W (fr_mod F) path) as [rg|] eqn:Resolve; cbn [mbind ret] in Run; [|discriminate].
   destruct (w_attached W rg name) as [att|] eqn:AttachedRead; cbn [mbind ret] in Run; [|discriminate].
   destruct (ast_of W att) as [ast|] eqn:Ast; [|discriminate].
-  destruct ast as [| | | | | |recv actual_name parameters result body| |]; try discriminate.
+  destruct ast as [| | | | | |recv actual_name parameters result body| | | |]; try discriminate.
   destruct recv as [| |receiver_name]; try discriminate.
   destruct body as [body|]; [|discriminate].
   assert (Name : actual_name = name) by

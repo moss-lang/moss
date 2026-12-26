@@ -35,7 +35,7 @@ Proof.
   destruct (w_decl W symbol) as [d|] eqn:Found; [|discriminate Read].
   injection Read as <- <-.
   destruct (d_ast d) as [assumes declarations|n|n body|n params arity syntax|n|n syntax initial|
-    receiver n params result body|n items|n params inputs outputs body] eqn:Ast;
+    receiver n params result body|n items|n params inputs outputs body | |] eqn:Ast;
     try discriminate Run.
   - injection Run as <- <- <-. split; [tauto|]. intros Valid _.
     split; [exact Valid|]. eapply ExBareTag; [exact Local|exact Resolved|].

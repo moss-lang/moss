@@ -414,3 +414,175 @@ def test_selection_lists_reject_mixed_globs_and_qualifiers():
         entry = f"{directory}/main.moss"
         assert compile_source(entry, "lib/prelude.moss").text() == f"!G {entry}\n"
         assert oracle(entry, []).code == ORACLE_FRONT_END
+
+
+def test_local_use_shadows_until_the_end_of_the_block():
+    accepts(
+        [
+            ("a.moss", "fn run(x: ()) {}"),
+            ("b.moss", "fn run(x: (), y: ()) {}"),
+            (
+                "main.moss",
+                """import "./a.moss" as a;
+import "./b.moss" as b;
+fn run() {}
+fn main() {
+  run();
+  use a::run;
+  run(());
+  { use b::*; run((), ()); };
+  run(());
+}
+fn sibling() { run(); }
+""",
+            ),
+        ],
+        "",
+    )
+
+
+def test_local_use_in_assume_and_functor():
+    accepts(
+        [
+            ("ops.moss", "type Item = (); fn go() {}"),
+            (
+                "main.moss",
+                """import "./ops.moss" as ops;
+fn task();
+functor F: -> task { use ops::go; bind task=go; }
+assume Base {
+  use ops::{Item, go as run};
+  fn check(x: Item) { run(); }
+}
+fn main() { bind F; task(); }
+""",
+            ),
+        ],
+        "",
+    )
+
+
+def test_local_use_of_module_and_detached_method():
+    accepts(
+        [
+            ("ops.moss", "type T; assume T { fn .read(): T; }"),
+            ("index.moss", 'import "./ops.moss" as ops;'),
+            (
+                "main.moss",
+                """import "./index.moss" as idx;
+fn main() {}
+use idx::ops::T;
+assume T {
+  use idx::ops as local;
+  use .local::read as .get;
+  assume T.get { fn f(x: T): T { x.get() } }
+}
+""",
+            ),
+        ],
+        "",
+    )
+
+
+def test_local_use_rejects_unused_bad_selections_and_conflicts():
+    for body, code, phase in [
+        ("use a::missing;", "!C ", ORACLE_FRONT_END),
+        ("use missing::go;", "!D ", ORACLE_FRONT_END),
+        ("use a::go; use b::go;", "!E ", ORACLE_REJECTED),
+    ]:
+        rejects(
+            [
+                ("a.moss", "fn go() {}"),
+                ("b.moss", "fn go() {}"),
+                ("main.moss", 'import "./a.moss" as a; import "./b.moss" as b; fn main() {' + body + "}"),
+            ],
+            code,
+            phase,
+        )
+
+
+def test_local_use_never_escapes_or_reexports():
+    for body in ["go(); use ops::go;", "{ use ops::go; }; go();"]:
+        rejects(
+            [("ops.moss", "fn go() {}"), ("main.moss", 'import "./ops.moss" as ops; fn main() {' + body + "}")],
+            "?B ",
+        )
+    rejects(
+        [
+            ("ops.moss", "fn go() {}"),
+            ("lib.moss", 'import "./ops.moss" as ops; assume Base { use ops::go; fn f() { go(); } }'),
+            ("main.moss", 'import "./lib.moss" as lib; use lib::go; fn main() {}'),
+        ],
+        "!C ",
+        ORACLE_FRONT_END,
+    )
+
+
+def test_local_use_preserves_attached_method_fallback():
+    accepts(
+        [
+            ("ops.moss", "fn .read();"),
+            (
+                "main.moss",
+                """import "./ops.moss" as ops;
+tag T;
+fn T.read() {}
+fn main() {
+  use .ops::read;
+  T.read();
+}
+""",
+            ),
+        ],
+        "",
+    )
+
+
+def test_local_use_preserves_value_binders():
+    accepts(
+        [
+            ("ops.moss", "fn x() {}"),
+            (
+                "main.moss",
+                """import "./ops.moss" as ops;
+fn test(x: ()) { use ops::x; let y = x; x(); }
+fn main() { match () { x => { use ops::x; let y = x; x(); } }; }
+""",
+            ),
+        ],
+        "",
+    )
+
+
+def test_local_use_inside_a_closure_restores_the_enclosing_scope():
+    accepts(
+        [
+            (
+                "main.moss",
+                """fn emit();
+assume std::base::ReferenceBase {
+  fn main() {
+    bind StdBase;
+    use letters::{H as letter, newline};
+    putchar(letter);
+    bind emit=()=>{ use letters::i as letter; putchar(letter); };
+    emit();
+    putchar(letter);
+    putchar(newline);
+  }
+}
+use std::char as letters;
+""",
+            ),
+        ],
+        "HiH\n",
+    )
+
+
+def test_local_use_does_not_permit_local_file_imports():
+    for main in [
+        'fn main() { import "./ops.moss" as ops; }',
+        'assume Base { import "./ops.moss" use go; } fn main() {}',
+        'fn main() {} import "./ops.moss" as ops;',
+    ]:
+        rejects([("ops.moss", "fn go() {}"), ("main.moss", main)], "!G ", ORACLE_FRONT_END)

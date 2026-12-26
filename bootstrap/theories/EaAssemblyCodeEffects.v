@@ -102,7 +102,7 @@ Proof.
     destruct (String.eqb name "i32_zero"), (String.eqb name "i32_one");
       first [apply code_effect_return|apply code_effect_fail].
   - apply code_effect_bind; [apply code_effect_lift|]. intro declaration.
-    destruct (d_ast declaration) as [| | | | | |receiver name params result body| |]; try apply code_effect_fail.
+    destruct (d_ast declaration) as [| | | | | |receiver name params result body| | | |]; try apply code_effect_fail.
     destruct receiver; try apply code_effect_fail.
     match goal with
     | |- PreservesOldCode (match ?primitive with Some _ => _ | None => _ end) =>
@@ -111,7 +111,7 @@ Proof.
     + apply code_effect_bind; [apply code_effect_check|intros []]. apply code_effect_return.
     + apply code_effect_fail.
   - apply code_effect_bind; [apply code_effect_lift|]. intro declaration.
-    destruct (d_ast declaration) as [| | | | | | | |name parameters arguments results body]; try apply code_effect_fail.
+    destruct (d_ast declaration) as [| | | | | | | |name parameters arguments results body | |]; try apply code_effect_fail.
     destruct body; [apply code_effect_fail|].
     apply code_effect_bind; [apply code_effect_pure|]. intro body.
     apply code_effect_bind; [exact (code_effect_emit FunctorTable _)|].
@@ -136,7 +136,7 @@ Theorem source_function_preserves_bound : forall E bound f,
 Proof.
   intros E bound f Declared. unfold EaMain.elab_fn.
   apply code_bound_bind; [apply code_effect_preserves_bound, code_effect_lift|]. intro declaration.
-  destruct (d_ast declaration) as [| | | | | |receiver name parameters result body| |];
+  destruct (d_ast declaration) as [| | | | | |receiver name parameters result body| | | |];
     try (apply code_effect_preserves_bound, code_effect_return).
   destruct body as [body|]; [|apply code_effect_preserves_bound, code_effect_return].
   apply code_bound_bind; [apply code_effect_preserves_bound, code_effect_lift|]. intros [context needs].
@@ -164,7 +164,7 @@ Theorem constant_code_effect : forall E symbol, PreservesOldCode (EaMain.elabora
 Proof.
   intros E symbol. unfold EaMain.elaborate_constant.
   destruct (w_decl (e_W E) symbol) as [declaration|]; [|apply code_effect_return].
-  destruct (d_ast declaration) as [| | | | |name type initial| | |]; try apply code_effect_return.
+  destruct (d_ast declaration) as [| | | | |name type initial| | | | |]; try apply code_effect_return.
   destruct initial as [expression|]; [|apply code_effect_return].
   apply code_effect_with_msg.
   apply code_effect_bind; [|intro ignored; apply code_effect_return].

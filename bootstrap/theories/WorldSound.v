@@ -249,7 +249,7 @@ Definition ReceiverAt(names:list(name*nat))(g:gsym):Prop:=
 
 Lemma receiver_at_plain:forall names g,gs_recv g=None->~is_attached(gs_decl g)->ReceiverAt names g.
 Proof.
- intros names g R Not;unfold ReceiverAt;destruct(gs_decl g)as[| | | | | |[| |rn] n ps rt body| |]eqn:D;try exact R.
+ intros names g R Not;unfold ReceiverAt;destruct(gs_decl g)as[| | | | | |[| |rn] n ps rt body| | | |]eqn:D;try exact R.
  exfalso;apply Not;unfold is_attached;eauto 8.
 Qed.
 Lemma receiver_at_extend:forall names names' g,
@@ -258,7 +258,7 @@ Lemma receiver_at_extend:forall names names' g,
  (forall n v,sassoc n names=Some v->sassoc n names'=Some v)->ReceiverAt names' g.
 Proof.
  intros names names' g Rx Present Keep;unfold ReceiverAt in *.
- destruct(gs_decl g)as[| | | | | |[| |rn] n ps rt body| |]eqn:D;try exact Rx.
+ destruct(gs_decl g)as[| | | | | |[| |rn] n ps rt body| | | |]eqn:D;try exact Rx.
  destruct(sassoc rn names)as[r|]eqn:At;[rewrite Rx;symmetry;exact(Keep _ _ At)|exfalso;exact(Present rn n ps rt body eq_refl At)].
 Qed.
 
@@ -517,7 +517,7 @@ Proof.
         intros asm' d' [(-> & -> & _)|(its & inner & a' & E & _)] _.
         - rewrite app_nil_r. left. exact D3.
         - exfalso. exact (Hna its inner E). }
-      destruct d as [its inner|n|n t|n ps arity t|n|n t i|[| |rn] n ps rt body|n its|n ps a r b];
+      destruct d as [its inner|n|n t|n ps arity t|n|n t i|[| |rn] n ps rt body|n its|n ps a r b| |]; try discriminate;
         cbv beta iota zeta in Hd; try unfold fresh_sym in Hd; cbv beta iota zeta in Hd;
         try (apply (Hnamed _ _ eq_refl ltac:(discriminate) ltac:(discriminate) Hd eq_refl)).
       - (* assume *)
@@ -890,7 +890,8 @@ Definition ImpRaw (tm : gmod) (ti : nat) (imp : scope_op) : Rel := fun ns n x =>
   (i_glob imp = false /\ exists u, In u (i_uses imp) /\ local_of u = n /\ UseRaw tm u ns x).
 
 Definition GlobRaw (tm : gmod) (imp : scope_op) : Rel := fun ns n x =>
-  i_glob imp = true /\ sassoc n (tbl tm true ns) = Some x.
+  (i_glob imp = true /\ sassoc n (tbl tm true ns) = Some x) \/
+  (i_glob imp = false /\ exists u, In u (i_private imp) /\ local_of u = n /\ UseRaw tm u ns x).
 
 Lemma link_spec : forall m tm ti imp m' RE RS, link m tm ti imp = Good m' -> Rep m RE RS ->
   Rep m' (fun ns n x => RE ns n x \/ ImpRaw tm ti imp ns n x)
@@ -930,9 +931,17 @@ Proof.
       rewrite E, (rep_scope _ _ _ R1). intuition congruence.
     + intros ns n x [Hx|Hx]; [|right; left; exact Hx].
       destruct (rep_sub _ _ _ R1 _ _ _ (or_introl Hx)) as [H'|H']; [left; exact H' | right; left; left; exact H'].
-  - destruct (link_uses_spec _ _ _ _ _ _ H2 R1) as (R2 & P2 & A2).
-    split; [|split; congruence].
-    eapply rep_ext; [exact R2| |]; intros ns n x; unfold addU, ImpRaw, GlobRaw; rewrite Eg; intuition congruence.
+  - apply rbind_good in H2 as (pub & Hp & H2).
+    apply rbind_good in H2 as (loc & Hl & H2). injection H2 as <-.
+    destruct (link_uses_spec _ _ _ _ _ _ Hp R1) as (R2 & P2 & A2).
+    destruct (link_uses_spec _ _ _ _ _ _ Hl R2) as (R3 & _).
+    split; [|cbn [with_names gm_path gm_attached]; split; congruence].
+    constructor.
+    + intros ns n x. change (sassoc n (tbl pub true ns) = Some x <-> RE ns n x \/ ImpRaw tm ti imp ns n x).
+      rewrite (rep_exp _ _ _ R2). unfold addU, ImpRaw. rewrite Eg. intuition congruence.
+    + intros ns n x. change (sassoc n (tbl loc false ns) = Some x <-> RS ns n x \/ ImpRaw tm ti imp ns n x \/ GlobRaw tm imp ns n x).
+      rewrite (rep_scope _ _ _ R3). unfold addU, ImpRaw, GlobRaw. rewrite Eg. intuition congruence.
+    + intros ns n x [Hx|Hx]; [left; apply (rep_sub _ _ _ R); exact Hx|right; left; exact Hx].
 Qed.
 
 Definition links_fn := link_modules.
@@ -1799,7 +1808,7 @@ Proof.
   pose proof (li_tables _ _ HI p i m am Hi Hm Hma) as Rp.
   destruct (exports_at i p m am Hi Hm Hma) as [T1 T2].
   split.
-  - intro H. inversion H as [p' ns' n' e' Hx | p' am' t imp ns' n' e' Hma' Hin Eg Hx]; subst.
+  - intro H. inversion H as [p' ns' n' e' Hx | p' am' t imp ns' n' e' Hma' Hin Eg Hx | p' am' t imp u e' ns' Hma' Hin Eg Hu Ens Hx]; subst.
     + destruct (T2 ns n e0 Hx) as (x & Ex & ->). exists x. split; [|reflexivity].
       apply (rep_exp _ _ _ Rp) in Ex as [Ho|Hu]; [left; exact Ho | right; left; exact Hu].
     + rewrite Hma in Hma'. injection Hma' as <-.
@@ -1808,13 +1817,23 @@ Proof.
       destruct (exports_at j t tm amt Hj Htm Hamt) as [_ U2].
       destruct (U2 ns n e0 Hx) as (x & Ex & ->). exists x. split; [|reflexivity].
       right. right. exists t, imp, j, tm. split; [exact Hin|].
-      split; [exact Hj|]. split; [exact Htm|]. split; [exact Eg|exact Ex].
-  - intros (x & [Ho|[Hu|(t & imp & tj & tm & Hin & Htj & Htm & Eg & Hx)]] & ->).
+      split; [exact Hj|]. split; [exact Htm|]. left. split; [exact Eg|exact Ex].
+    + rewrite Hma in Hma'. injection Hma' as <-.
+      destruct (fin_imports p i am t imp Hi Hma (A.explicit_in_imports b am t imp Hin)) as (j & tm & Hj & _ & Htm).
+      destruct (fin_path t j Hj) as (tm' & amt & Etm & _ & _ & Hamt). rewrite Htm in Etm. injection Etm as <-.
+      destruct (exports_at j t tm amt Hj Htm Hamt) as [_ U2].
+      destruct (U2 _ _ _ Hx) as (x & Ex & ->). exists x. split; [|reflexivity].
+      right. right. exists t, imp, j, tm. split; [exact Hin|].
+      split; [exact Hj|]. split; [exact Htm|]. right. split; [exact Eg|].
+      exists u. split; [exact Hu|]. split; [reflexivity|]. split; [reflexivity|exact Ex].
+  - intros (x & [Ho|[Hu|(t & imp & tj & tm & Hin & Htj & Htm & Raw)]] & ->).
     + apply A.ScExported. apply T1. apply (rep_exp _ _ _ Rp). left. exact Ho.
     + apply A.ScExported. apply T1. apply (rep_exp _ _ _ Rp). right. exact Hu.
     + destruct (fin_path t tj Htj) as (tm' & amt & Etm & _ & _ & Hamt). rewrite Htm in Etm. injection Etm as <-.
       destruct (exports_at tj t tm amt Htj Htm Hamt) as [U1 _].
-      eapply A.ScGlob; [exact Hma|exact Hin|exact Eg|exact (U1 ns n x Hx)].
+      destruct Raw as [[Eg Hx]|(Eg & u & Hu & El & Ens & Hx)].
+      * eapply A.ScGlob; [exact Hma|exact Hin|exact Eg|exact (U1 ns n x Hx)].
+      * subst n. eapply A.ScLocal; [exact Hma|exact Hin|exact Eg|exact Hu|exact Ens|exact (U1 _ _ _ Hx)].
 Qed.
 
 Lemma prelude_exports_sound : forall am ns n x, PreludeRaw b st am ns n x ->
@@ -1868,8 +1887,7 @@ Qed.
 
 Lemma filed_none_attached : forall d, A.filed_name d = None -> A.kind_of d <> None -> is_attached d.
 Proof.
-  intros d Hf Hk. destruct d as [its inner| | | | | |[| |rn] n ps rt body| |]; cbn in Hf; try discriminate.
-  - exfalso. apply Hk. reflexivity.
+  intros d Hf Hk. destruct d as [its inner| | | | | |[| |rn] n ps rt body| | | |]; cbn in Hf; try discriminate; try solve [exfalso; apply Hk; reflexivity].
   - exists rn, n, ps, rt, body. reflexivity.
 Qed.
 
@@ -1979,8 +1997,8 @@ Proof.
   - destruct Himp as (t & imp & tj & tm & Hin & Htj & Htm & [(Ea & Ens & ->)|(Eg & u & Hu & El & Ens & Ex)]).
     + exists t. exact Htj.
     + eapply from_import; [apply A.explicit_in_imports; exact Hin|exact Htj|exact Htm|exact Ex].
-  - destruct Hglob as (t & imp & tj & tm & Hin & Htj & Htm & Eg & Ex).
-    eapply from_import; [apply A.explicit_in_imports; exact Hin|exact Htj|exact Htm|exact Ex].
+  - destruct Hglob as (t & imp & tj & tm & Hin & Htj & Htm & [[Eg Ex]|(Eg & u & Hu & El & Ens & Ex)]).
+    all: eapply from_import; [apply A.explicit_in_imports; exact Hin|exact Htj|exact Htm|exact Ex].
   - destruct Hpre as (Enabled & tj & tm & Htj & Htm & Ex).
     eapply from_import; [apply A.outer_scope_dependency; exact Enabled|exact Htj|exact Htm|exact Ex].
 Qed.
@@ -2182,7 +2200,7 @@ Proof.
            exfalso. pose proof (li_kind _ _ HI _ g Hg) as Kd. unfold KindOK in Kd. rewrite Ec, Kt in Kd. discriminate.
     + destruct (kind_eqb (gs_kind g) KCtx) eqn:Kc.
       * apply kind_eqb_spec in Kc. pose proof (li_kind _ _ HI _ g Hg) as Kd. unfold KindOK in Kd. rewrite Kc in Kd.
-        destruct (gs_decl g) as [| | | | | | [| |] ? ? ? ? | n its |] eqn:Ed; cbn in Kd; try discriminate.
+        destruct (gs_decl g) as [| | | | | | [| |] ? ? ? ? | n its | | |] eqn:Ed; cbn in Kd; try discriminate.
         destruct (Hwk (gs_mod g) (flat_map citem_specs its) out s l s' Hgs Og Hnd H) as (E1 & E2 & E3 & E4 & E5).
         split; [exact E1|]. split; [exact E2|]. split; [exact E3|]. split.
         -- intros t Ht. destruct (E4 t Ht) as [Ho|(sp & Hsp & Hst)]; [left; exact Ho|]. right. intro a.
@@ -2363,7 +2381,7 @@ Proof.
       split; [intros c Hc'; destruct (dirctx_sym _ _ _ _ g Er Hgl Hc') as (-> & _); apply nmem_in; exact Ev|].
       intros c Hc' Hn. contradiction.
     + pose proof (li_kind _ _ HI _ g Hgl) as Kd. unfold KindOK in Kd. rewrite Kc in Kd.
-      destruct (gs_decl g) as [| | | | | | [| |] ? ? ? ? | n0 its0 |] eqn:Ed; cbn in Kd; try discriminate.
+      destruct (gs_decl g) as [| | | | | | [| |] ? ? ? ? | n0 its0 | | |] eqn:Ed; cbn in Kd; try discriminate.
       destruct (IH (gs_mod g) (flat_map citem_specs its0) (gs_id g :: V0) o0 s0 V1 o1 s1 Hg0 Og Hnd0 H0)
         as (-> & N1 & Io1 & Iv1 & S1 & D1 & K1 & F1).
       split; [reflexivity|]. split; [exact N1|]. split; [exact Io1|].

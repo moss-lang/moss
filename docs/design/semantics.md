@@ -198,8 +198,9 @@ grammar production uses them yet. ([D68] gave them their productions.)
 
 ## 3. Modules, imports, and scope
 
-**[D8] DECIDED.** A module is a source file. Its header consists of
-`import` and `use` directives, followed by the module's declarations.
+**[D8] DECIDED.** A module is a source file. File imports must precede
+ordinary declarations. A `use` can appear among the imports or anywhere
+among the declarations.
 
 ```moss
 import "./lex.moss" as lexer;
@@ -214,11 +215,30 @@ use std::num::*;
 An `import` gives a file a module alias. It is the only directive that
 loads a file. Its path must start with `./` or `../` and is relative to
 the importing file ([D64]). Bind all aliases and local declarations first.
-Then process each `use` in source order. Look up the first module name in
+Then process each module-level `use` in source order. Look up the first module name in
 the current scope and follow the remaining segments through exports.
 Every segment of the prefix must denote a module. Here `host` is available
 to the next directive because the preceding one selected it from `std`.
 Neither directive provides an abstract symbol in the contextual scope.
+
+Module-level selections are visible throughout the file. Inside an
+`assume` group, a block or a functor body, a `use` extends the lexical
+scope from that point to the end of the group or block. Child scopes
+inherit selections and can shadow them. Two selections in the same
+scope must agree if they introduce the same name in the same namespace
+([D44]). Local variables still take precedence at bare value reads.
+Check each selection even if unused. A nested `use` creates no export,
+requires no new file and has no run-time effect.
+
+```moss
+import "./a.moss" as a;
+import "./b.moss" as b;
+fn example() {
+  use a::run;
+  { use b::run; run(); };  # b::run
+  run();                   # a::run
+}
+```
 
 The parser expands a list from left to right. For example,
 `use std::wasm::{Wasm, I32, I64};` selects all three names from
@@ -241,7 +261,7 @@ private module name that source code cannot spell. For example,
 `import "./geometry.moss" use *;` contributes no exports.
 
 **[D9] DECIDED (exports).** A module exports its own named declarations,
-explicit file aliases and individual selections under their local spellings.
+explicit file aliases and individual module-level selections under their local spellings.
 A glob such as `use std::num::*;` adds the target's exports to local scope
 only. A later named selection can re-export the same entry. Missing
 selections are errors.

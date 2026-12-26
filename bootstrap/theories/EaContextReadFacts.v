@@ -214,7 +214,7 @@ Proof.
     destruct (kind_is W symbol DKFn); [rewrite sig_mentions_context; reflexivity|].
     change (w_decl W') with (w_decl W). destruct (w_decl W symbol) as [d|]; [|reflexivity].
     destruct (d_ast d) as [items declarations|name|name syntax|name parameters arity payload|name|name value_type initial|
-      receiver name parameters result body|name items|name parameters arguments results body]; try reflexivity.
+      receiver name parameters result body|name items|name parameters arguments results body | |]; try reflexivity.
     + destruct (pmem (self,symbol) stack); [reflexivity|].
       f_equal. apply flat_map_pointwise. intro syntax. apply IH.
     + destruct parameters as [names|], body as [body|]; try reflexivity.
@@ -293,8 +293,8 @@ Proof.
       apply rbind_pointwise; [rewrite decl_of_context; reflexivity|intro d].
       rewrite sym_name_context, ?qs_context.
       destruct (d_ast d) as [items declarations|name|name syntax|name parameters arity payload|name|name value_type initial|
-        receiver name parameters result body|name items|name parameters arguments results body];
-        [reflexivity|reflexivity|reflexivity|reflexivity|reflexivity| | | |].
+        receiver name parameters result body|name items|name parameters arguments results body | |];
+        [reflexivity|reflexivity|reflexivity|reflexivity|reflexivity| | | | |reflexivity|reflexivity].
       * destruct initial as [initial|]; [reflexivity|].
         apply rbind_pointwise; [apply brackets_context|intro bindings].
         apply rbind_pointwise; [apply ty_of_context|intro meaning].
@@ -333,8 +333,8 @@ Proof.
     destruct (resolve_sym W q pa) as [symbol|]; [|rewrite (IH es0 tm); reflexivity].
     destruct (w_decl W symbol) as [d|]; [|rewrite (IH es0 tm); reflexivity].
     destruct (d_ast d) as [items declarations|name|name syntax|name parameters arity payload|name|name value_type initial|
-      receiver name parameters result body|name items|name parameters arguments results body].
-    1-8: rewrite (IH es0 tm); reflexivity.
+      receiver name parameters result body|name items|name parameters arguments results body | |].
+    1-8,10,11: rewrite (IH es0 tm); reflexivity.
     destruct body as [body|].
     { destruct (has_nfun symbol es0); [rewrite (IH es0 tm); reflexivity|reflexivity]. }
     destruct (has_nfun symbol es0); [rewrite (IH es0 tm); reflexivity|].
@@ -355,7 +355,7 @@ Proof.
   destruct (nmem symbol mains); [|reflexivity].
   destruct (root_context_symbol W) as [gc|]; [|reflexivity].
   destruct (w_decl W gc) as [d|]; [|reflexivity].
-  destruct (d_ast d); [reflexivity|reflexivity|reflexivity|reflexivity|reflexivity|reflexivity|reflexivity| |reflexivity].
+  destruct (d_ast d); [reflexivity|reflexivity|reflexivity|reflexivity|reflexivity|reflexivity|reflexivity| |reflexivity|reflexivity|reflexivity].
   apply root_items_context.
 Qed.
 

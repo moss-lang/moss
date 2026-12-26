@@ -284,7 +284,7 @@ Proof.
     cbn [mbind ret] in Run; [|discriminate].
   destruct (kind_is W symbol DKFn) eqn:Kind; cbn [mbind ret] in Run; [|discriminate].
   destruct (ast_of W symbol) as [syntax|] eqn:Ast; [|discriminate].
-  destruct syntax as [| | | | | |receiver name parameters output body| |]; try discriminate.
+  destruct syntax as [| | | | | |receiver name parameters output body| | | |]; try discriminate.
   destruct receiver; try discriminate. destruct body as [body|].
   - exact (EaDefinedProviderSound.defined_function_provider_post_sound E P valid post
       contexts caller_section F C path symbol name parameters output body sg kind Resolve Ast

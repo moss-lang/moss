@@ -44,6 +44,27 @@ Definition import_group (s : token) (alias : option name) (items : list (option 
     ImportFile q x :: uses_from [x] items)
   else Invalid "import paths must start with ./ or ../" (toff s).
 
+(* File-level uses can appear among declarations. They retain their
+   source order relative to selections on combined imports. *)
+Inductive file_part :=
+| FileImport (offset : nat) (group : checked header_group)
+| FileUse (us : list directive)
+| FileDecl (d : checked adecl).
+
+Fixpoint file_parts (begun : bool) (xs : list file_part) : checked (list header_group * list adecl) :=
+  match xs with
+  | [] => Checked ([], [])
+  | FileImport off cg :: rest =>
+      if begun then Invalid "file imports must precede declarations" off else
+      let! g := cg in
+      let! (gs, ds) := file_parts begun rest in Checked (g :: gs, ds)
+  | FileUse us :: rest =>
+      let! (gs, ds) := file_parts begun rest in Checked ((fun _ => us) :: gs, ds)
+  | FileDecl cd :: rest =>
+      let! d := cd in
+      let! (gs, tail) := file_parts true rest in Checked (gs, d :: tail)
+  end.
+
 Definition check_optional {A} (x : option (checked A)) : checked (option A) :=
   match x with None => Checked None | Some x => check_map Some x end.
 

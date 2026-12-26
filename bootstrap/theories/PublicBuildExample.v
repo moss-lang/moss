@@ -66,6 +66,7 @@ Proof.
   - intro H. inversion H; subst.
     + apply exports_main; assumption.
     + cbn in H0. injection H0 as <-. contradiction.
+    + cbn in H0. injection H0 as <-. contradiction.
   - intro H. constructor. apply exports_main. exact H.
 Qed.
 Lemma scope_main : forall ns n e, InScope main_bundle world_main "/lib/main.moss" ns n e <->

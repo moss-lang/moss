@@ -614,3 +614,14 @@ def test_emitter__emits_a_module_that_runs():
     interpreted = oracle(entry, [])
     assert interpreted.code == 0, f"{interpreted.stderr}"
     assert interpreted.stdout == module, "the oracle wrote a different module"
+
+
+def test_syntax__local_use_in_all_regions():
+    file = moss.source(
+        'import "./lib.moss" as lib; fn f() { use lib::{x, .y}; x(); } '
+        "use lib::A; assume A { use lib::B; fn g(x: B) {} } "
+        "functor F: -> h { use lib::g; bind h=g; }"
+    )
+    expected = syntax__rocq_dumps([file])[0]
+    assert not expected.startswith("ERROR")
+    assert run_driver(syntax__parse_driver(), None, [file]).text() == expected

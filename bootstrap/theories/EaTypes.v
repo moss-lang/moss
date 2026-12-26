@@ -76,7 +76,7 @@ Definition root_context_symbol : option nat :=
 
 (* SOUND: method_named p r n = Some m <-> MethodNamed W p r n m *)
 Definition method_named (p : string) (r : nat) (n : name) : option nat :=
-  match w_attached W r n with
+  match w_attached W r (Lexical.label n) with
   | Some m => Some m
   | None => match w_scope W p NSDetached n with Some (ESym m) => Some m | _ => None end
   end.

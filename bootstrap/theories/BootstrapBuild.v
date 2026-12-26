@@ -64,7 +64,7 @@ Proof.
     unfold ast_of in Kind, Arity.
     destruct (w_decl (e_W env) symbol) as [d|] eqn:Declared; [|discriminate Kind].
     cbn [option_map] in Kind, Arity.
-    destruct (d_ast d) as [| | | | | |receiver name parameters result body| |]
+    destruct (d_ast d) as [| | | | | |receiver name parameters result body| | | |]
       eqn:Shape; try discriminate Kind.
     destruct receiver; try discriminate Kind.
     destruct body as [body|]; [|discriminate Kind].

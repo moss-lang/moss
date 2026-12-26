@@ -65,15 +65,17 @@ Proof. intros b m H. unfold scope_dependencies. rewrite H. left. reflexivity. Qe
    in a dependency. Clients that only need declaration provenance need
    not depend on the priority rules used to select that binding. *)
 Lemma scope_exports : forall b W p ns n e, InScope b W p ns n e ->
-  Exports b W p ns n e \/ exists m t imp, module_of b p = Some m /\
-    In (t, imp) (scope_dependencies b m) /\ Exports b W t ns n e.
+  Exports b W p ns n e \/ exists m t imp original, module_of b p = Some m /\
+    In (t, imp) (scope_dependencies b m) /\ Exports b W t ns original e.
 Proof.
   intros b W p ns n e H. destruct H as [p ns n e Hordinary | p m ns n e Hm Hpre Hexp Hnone].
-  - destruct Hordinary as [p ns n e Hexp | p m t imp ns n e Hm Hin Hg Hexp].
+  - destruct Hordinary as [p ns n e Hexp | p m t imp ns n e Hm Hin Hg Hexp | p m t imp u e ns Hm Hin Hg Hu Ens Hexp].
     + left. exact Hexp.
-    + right. exists m, t, imp. split; [exact Hm|].
+    + right. exists m, t, imp, n. split; [exact Hm|].
       split; [apply explicit_in_imports; exact Hin|exact Hexp].
-  - right. exists m, (b_prelude b), Inherit.
+    + right. exists m, t, imp, (u_name u). split; [exact Hm|].
+      split; [apply explicit_in_imports; exact Hin|exact Hexp].
+  - right. exists m, (b_prelude b), Inherit, n.
     split; [exact Hm|]. split; [apply outer_scope_dependency; exact Hpre|exact Hexp].
 Qed.
 

@@ -20,7 +20,10 @@ Local Open Scope string_scope.
 
 %start <checked afile> file
 
-%type <checked header_group> import_decl
+%type <file_part> file_part
+%type <list directive> use_decl
+%type <checked (list adecl)> nested_decl
+%type <checked (list astmt)> functor_stmt
 %type <name> alias dot_alias
 %type <path> use_prefix
 %type <list (option ause)> selections
@@ -89,7 +92,7 @@ Local Open Scope string_scope.
 %type <fnrecv * name> function_name
 %type <option aty * option (checked ablock)> fn_tail
 %type <option (checked ablock)> fn_body
-%type <option (checked (list (list (spec * option aexpr))))> functor_body
+%type <option (checked (list astmt))> functor_body
 
 %type <option name> maybe(alias) maybe(dot_alias) maybe(method_name)
 %type <sapp> maybe(app)
@@ -97,10 +100,10 @@ Local Open Scope string_scope.
 %type <option (checked aexpr)> maybe(alternative) maybe(value_initializer)
 %type <option parens> maybe(arguments)
 %type <option (list name)> maybe(listed_names)
-%type <list (checked header_group)> many(import_decl)
-%type <list (checked adecl)> many(decl)
+%type <list file_part> many(file_part)
+%type <list (checked (list adecl))> many(nested_decl)
 %type <list (form -> form)> many(suffix)
-%type <list (checked (list (spec * option aexpr)))> many(bind)
+%type <list (checked (list astmt))> many(functor_stmt)
 %type <list (path * spec)> items(app_binding) nonempty_items(app_binding)
 %type <list aty> items(moss_type) nonempty_items(moss_type)
 %type <list (name * aty)> items(type_field) nonempty_items(type_field)
@@ -133,20 +136,23 @@ nonempty_items(X):
 | x = X COMMA xs = items(X) { x :: xs }
 
 file:
-| is = many(import_decl) ds = many(decl) EOF
-  { let! groups := check_list is in check_map (AFile (expand_header 0 groups)) (check_list ds) }
+| xs = many(file_part) EOF
+  { let! (groups, ds) := file_parts false xs in Checked (AFile (expand_header 0 groups) ds) }
 
-import_decl:
-| IMPORT s = STRING a = alias SEMI { import_group s (Some a) [] }
-| IMPORT s = STRING a = maybe(alias) USE us = selections SEMI { import_group s a us }
-| USE p = use_prefix u = plain_item SEMI
-  { Checked (fun _ : nat => [UseFrom p (Some u)]) }
-| USE DOT p = use_prefix u = detached_item SEMI
-  { Checked (fun _ : nat => [UseFrom p (Some u)]) }
-| USE p = use_prefix STAR SEMI
-  { Checked (fun _ : nat => [UseFrom p None]) }
+file_part:
+| t = IMPORT s = STRING a = alias SEMI
+  { FileImport (Syntax.toff t) (import_group s (Some a) []) }
+| t = IMPORT s = STRING a = maybe(alias) USE us = selections SEMI
+  { FileImport (Syntax.toff t) (import_group s a us) }
+| us = use_decl { FileUse us }
+| d = decl { FileDecl d }
+
+use_decl:
+| USE p = use_prefix u = plain_item SEMI { [UseFrom p (Some u)] }
+| USE DOT p = use_prefix u = detached_item SEMI { [UseFrom p (Some u)] }
+| USE p = use_prefix STAR SEMI { [UseFrom p None] }
 | USE p = use_prefix LBRACE us = nonempty_items(use_item) RBRACE SEMI
-  { Checked (fun _ : nat => uses_from p (map (@Some ause) us)) }
+  { uses_from p (map (@Some ause) us) }
 
 alias:
 | AS n = NAME { Syntax.tx n }
@@ -587,6 +593,7 @@ compound_op:
 | GREATER_GREATER_EQUAL { ">>" }
 
 statement:
+| us = use_decl { Checked (map ASUse us) }
 | LET b = bind_target t = EQUAL e = expr SEMI { destructuring_stmt false b (Syntax.toff t) e }
 | VAR b = bind_target t = EQUAL e = expr SEMI { destructuring_stmt true b (Syntax.toff t) e }
 | n = NAME EQUAL e = expr SEMI { statement (check_map (ASAssign (Syntax.tx n)) (as_expr e)) }
@@ -605,9 +612,13 @@ bind_item:
 | s = spec { Checked (s, None) }
 | s = spec EQUAL e = expr { check_map (fun e => (s, Some e)) (as_expr e) }
 
+nested_decl:
+| us = use_decl { Checked (map ADUse us) }
+| d = decl { check_map (fun x => [x]) d }
+
 decl:
-| ASSUME its = items(assume_item) LBRACE ds = many(decl) RBRACE
-  { check_map (ADAssume its) (check_list ds) }
+| ASSUME its = items(assume_item) LBRACE ds = many(nested_decl) RBRACE
+  { check_map (fun groups => ADAssume its (List.concat groups)) (check_list ds) }
 | TYPE n = NAME SEMI { Checked (ADType (Syntax.tx n)) }
 | TYPE n = NAME EQUAL t = moss_type SEMI { Checked (ADAlias (Syntax.tx n) t) }
 | TAG n = NAME SEMI { Checked (ADBareTag (Syntax.tx n)) }
@@ -626,7 +637,7 @@ decl:
 | t = FUNCTOR n = NAME ps = maybe(listed_names) COLON xs = items(spec) HYPHEN_GREATER ys = items(spec) b = functor_body
   { match ps, b with
     | Some _, Some _ => Invalid "only an abstract functor lists polymorphic inputs (D84)" (Syntax.toff t)
-    | _, _ => check_map (ADFunctor (Syntax.tx n) ps xs ys) (check_optional b)
+    | _, _ => check_map (parsed_functor (Syntax.tx n) ps xs ys) (check_optional b)
     end }
 
 listed_names:
@@ -651,9 +662,13 @@ fn_body:
 | SEMI { None }
 | b = block { Some b }
 
+functor_stmt:
+| us = use_decl { Checked (map ASUse us) }
+| b = bind { statement (check_map ASBind b) }
+
 functor_body:
 | SEMI { None }
-| LBRACE bs = many(bind) RBRACE { Some (check_list bs) }
+| LBRACE bs = many(functor_stmt) RBRACE { Some (check_map (@List.concat astmt) (check_list bs)) }
 %%
 
 (* All terminals keep the lexer token, including its source offset. *)

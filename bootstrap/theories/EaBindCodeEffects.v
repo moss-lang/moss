@@ -101,7 +101,7 @@ Proof.
     apply code_effect_bind; [apply code_effect_lift|]. intro symbol.
     apply code_effect_bind; [apply code_effect_lift|]. intro declaration.
     destruct (d_ast declaration) as [|type_name| | | |value_name expected initial|
-      receiver fn_name parameters result body| |functor_name arguments inputs outputs body];
+      receiver fn_name parameters result body| |functor_name arguments inputs outputs body | |];
       try solve [destruct right; apply code_effect_fail].
     + destruct right as [rhs|]; [|apply code_effect_fail].
       destruct rhs as [| |target application| | | | | | | | | | | | | |];
@@ -135,7 +135,7 @@ Proof.
         destruct application; [apply code_effect_fail|].
         apply code_effect_bind; [apply code_effect_lift|]. intro g.
         destruct (ast_of (e_W E) g) as [syntax|]; [|apply code_effect_fail].
-        destruct syntax as [| | | | | | | |name arguments' inputs' outputs' body]; try apply code_effect_fail.
+        destruct syntax as [| | | | | | | |name arguments' inputs' outputs' body | |]; try apply code_effect_fail.
         destruct body.
         -- apply code_effect_bind; [apply Closure|]. intros [wrap C'].
            apply code_effect_return.
@@ -264,7 +264,7 @@ Proof.
   intros E R Binds u g. unfold EaFunctor.link_body.
   apply code_effect_bind; [apply code_effect_get_link|]. intros [cached|]; [apply code_effect_return|].
   apply code_effect_bind; [apply code_effect_lift|]. intro declaration.
-  destruct (d_ast declaration) as [| | | | | | | |name parameters arguments results body]; try apply code_effect_fail.
+  destruct (d_ast declaration) as [| | | | | | | |name parameters arguments results body | |]; try apply code_effect_fail.
   destruct body as [body|]; [|apply code_effect_fail].
   apply code_effect_bind; [apply code_effect_lift|]. intros [input input_needs].
   apply code_effect_bind; [apply code_effect_lift|]. intros [definition definition_needs].

@@ -126,6 +126,9 @@ Proof.
   - apply A.ScExported. exact (exports_of _ _ _ _ _ _ H).
   - eapply A.ScGlob; [exact H|exact H0|exact H1|].
     exact (exports_of _ _ _ _ _ _ H2).
+  - eapply A.ScLocal; [exact H|exact H0|exact H1|exact H2| |].
+    + rewrite H3. destruct (Audit.Input.u_dot u); reflexivity.
+    + exact (exports_of _ _ _ _ _ _ H4).
 Qed.
 
 Theorem ordinary_scope_implementation_of : forall bundle W path ns name entity,
@@ -136,6 +139,9 @@ Proof.
   - apply M.ScExported. exact (exports_implementation_of _ _ _ _ _ _ H).
   - eapply M.ScGlob; [exact H|exact H0|exact H1|].
     exact (exports_implementation_of _ _ _ _ _ _ H2).
+  - eapply M.ScLocal; [exact H|exact H0|exact H1|exact H2| |].
+    + rewrite H3. destruct (Audit.Input.u_dot u); reflexivity.
+    + exact (exports_implementation_of _ _ _ _ _ _ H4).
 Qed.
 
 Theorem scope_of : forall bundle W path ns name entity,

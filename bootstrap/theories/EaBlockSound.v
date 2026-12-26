@@ -117,7 +117,7 @@ Proof.
       split; [exact Final|constructor; exact TailTyped].
     + unfold ret in Run. injection Run as <- <- <- <-.
       split; [tauto|intros Valid _; split; [exact Valid|constructor]].
-  - destruct statement as [name annotation value|name annotation value|name value|items|condition body|body|value].
+  - destruct statement as [name annotation value|name annotation value|name value|items|condition body|body|value |].
     1,2: apply mbind_ok in Run as [declared [reading [Read Run]]];
       apply read_local_annotation_sound in Read as [<- Annotation];
       apply mbind_ok in Run as [[v vt] [next [Value Run]]];
@@ -202,6 +202,7 @@ Proof.
         destruct (TypedRest Next Post) as [Final RestTyped];
         split; [exact Final|eapply BlkExpr;
           [solve [left; discriminate|right; discriminate]|exact ValueTyped|exact RestTyped]].
+    + discriminate Run.
 Qed.
 
 Theorem blke_post_sound : forall n,

@@ -536,7 +536,7 @@ with meth_call (n : nat) (F : frame) (C : cx) (ox : expr) (ot : ty) (pa : path) 
       match pa with
       | [nm] =>
           let det := match w_scope W (fr_mod F) NSDetached nm with Some (ESym m) => Some m | _ => None end in
-          let att := match head ot with Some h => w_attached W h nm | None => None end in
+          let att := match head ot with Some h => w_attached W h (Lexical.label nm) | None => None end in
           match att with
           | Some at_ =>
               let det_provided := match det with Some m => is_some (cmth C ot m) | None => false end in
@@ -614,6 +614,7 @@ with blk (n : nat) (F : frame) (C : cx) (ss : list astmt) (tl : option aexpr) (e
           end
       | st :: rest =>
           match st with
+          | ASUse _ => fail "unresolved lexical use"
           | ASLet x ann y | ASVar x ann y =>
               let mu := match st with ASVar _ _ _ => LVar | _ => LLet end in
               let* declared := match ann with

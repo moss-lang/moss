@@ -1454,7 +1454,7 @@ Definition kind_of (d : adecl) : option dkind :=
   | ADFunctor _ _ _ _ _ => Some DKFunctor
   | ADFn RPlain _ _ _ _ => Some DKFn
   | ADFn _ _ _ _ _ => Some DKMeth
-  | ADAssume _ _ => None
+  | ADUse _ | ADScopedFunctor _ _ _ _ | ADAssume _ _ => None
   end.
 
 (* The name a declaration is filed under: plain names (types, units, tags,
@@ -1466,7 +1466,7 @@ Definition filed_name (d : adecl) : option (nspace * name) :=
   match d with
   | ADFn RDetached n _ _ _ => Some (NSDetached, n)
   | ADFn (RAttached _) _ _ _ _ => None
-  | ADAssume _ _ => None
+  | ADUse _ | ADScopedFunctor _ _ _ _ | ADAssume _ _ => None
   | _ => match d with
          | ADType n | ADBareTag n | ADAlias n _ | ADTag n _ _ _ | ADVal n _ _ | ADCtx n _
          | ADFunctor n _ _ _ _ | ADFn _ n _ _ _ => Some (NSName, n)
@@ -1519,7 +1519,12 @@ Inductive OrdinaryScope (b : bundle) (W : world) : string -> nspace -> name -> e
 | ScExported : forall p ns n e, Exports b W p ns n e -> OrdinaryScope b W p ns n e
 | ScGlob : forall p m t imp ns n e,
     module_of b p = Some m -> In (t, imp) (scope_links m) -> i_glob imp = true ->
-    Exports b W t ns n e -> OrdinaryScope b W p ns n e.
+    Exports b W t ns n e -> OrdinaryScope b W p ns n e
+| ScLocal : forall p m t imp u e ns,
+    module_of b p = Some m -> In (t, imp) (scope_links m) -> i_glob imp = false ->
+    In u (i_private imp) -> ns = (if u_dot u then NSDetached else NSName) ->
+    Exports b W t ns (u_name u) e ->
+    OrdinaryScope b W p ns (match u_alias u with Some (_, a) => a | None => u_name u end) e.
 
 (* The prelude contributes only where no declaration or explicit import
    already supplies this namespace/name. It does not contribute exports. *)
@@ -1535,15 +1540,17 @@ Inductive InScope (b : bundle) (W : world) : string -> nspace -> name -> ent -> 
    in a dependency. Clients that only need declaration provenance need
    not depend on the priority rules used to select that binding. *)
 Lemma scope_exports : forall b W p ns n e, InScope b W p ns n e ->
-  Exports b W p ns n e \/ exists m t imp, module_of b p = Some m /\
-    In (t, imp) (scope_dependencies b m) /\ Exports b W t ns n e.
+  Exports b W p ns n e \/ exists m t imp original, module_of b p = Some m /\
+    In (t, imp) (scope_dependencies b m) /\ Exports b W t ns original e.
 Proof.
   intros b W p ns n e H. destruct H as [p ns n e Hordinary | p m ns n e Hm Hpre Hexp Hnone].
-  - destruct Hordinary as [p ns n e Hexp | p m t imp ns n e Hm Hin Hg Hexp].
+  - destruct Hordinary as [p ns n e Hexp | p m t imp ns n e Hm Hin Hg Hexp | p m t imp u e ns Hm Hin Hg Hu Ens Hexp].
     + left. exact Hexp.
-    + right. exists m, t, imp. split; [exact Hm|].
+    + right. exists m, t, imp, n. split; [exact Hm|].
       split; [apply explicit_in_imports; exact Hin|exact Hexp].
-  - right. exists m, (b_prelude b), Inherit.
+    + right. exists m, t, imp, (u_name u). split; [exact Hm|].
+      split; [apply explicit_in_imports; exact Hin|exact Hexp].
+  - right. exists m, (b_prelude b), Inherit, n.
     split; [exact Hm|]. split; [apply outer_scope_dependency; exact Hpre|exact Hexp].
 Qed.
 
@@ -1903,8 +1910,8 @@ Definition RecvTy (W : world) (r : nat) (tm : list (nat * ty)) (t : ty) : Prop :
 (* The method a name `.n` on receiver symbol r means in module p's items:
    the attached one, else the detached one in scope ([D61]). *)
 Definition MethodNamed (W : world) (p : string) (r : nat) (n : name) (m : nat) : Prop :=
-  Attached W r n m \/
-  ((forall m', ~ Attached W r n m') /\ w_scope W p NSDetached n = Some (ESym m)).
+  Attached W r (Lexical.label n) m \/
+  ((forall m', ~ Attached W r (Lexical.label n) m') /\ w_scope W p NSDetached n = Some (ESym m)).
 
 (* The fixed inputs of a functor ([D84] rule 1), here because assuming an
    abstract functor asks them in force (ItemEntries, note 70). *)
@@ -3034,16 +3041,16 @@ with MethCall (W : world) (P : xprogram) : frame -> cx -> xexpr -> ty -> path ->
 (* [D77] rule 4: the provision of the detached name in scope wins over an
    attached method, wherever the context provides it at the receiver *)
 | MCProvisionWins : forall F C ox ot n args h att m x t,
-    head ot = Some h -> Attached W h n att ->
+    head ot = Some h -> Attached W h (Lexical.label n) att ->
     w_scope W (fr_mod F) NSDetached n = Some (ESym m) -> mlook ot m (c_mths C) <> None ->
     Provided W P F C ox ot m args x t ->
     MethCall W P F C ox ot [n] args x t
 (* [D61] rule 1, a defined attached method: a direct call, at the
    receiver's instantiation ([D74]) *)
 | MCAttachedDefined : forall F C ox ot n args h att Ca ns sm g xs rargs Cp,
-    head ot = Some h -> Attached W h n att ->
+    head ot = Some h -> Attached W h (Lexical.label n) att ->
     ~ (exists m, w_scope W (fr_mod F) NSDetached n = Some (ESym m) /\ mlook ot m (c_mths C) <> None) ->
-    (exists rn ps rt b, ast_of W att = Some (ADFn (RAttached rn) n ps rt (Some b))) ->
+    (exists rn ps rt b, ast_of W att = Some (ADFn (RAttached rn) (Lexical.label n) ps rt (Some b))) ->
     rargs = (match ot with TNom _ xs => xs | _ => [] end) ->
     CtxOf W att Ca ns ->
     PrincipalCx W (fold_left (fun C q => set_ty C (fst q) (snd q)) rargs C) Ca att Cp ->
@@ -3054,9 +3061,9 @@ with MethCall (W : world) (P : xprogram) : frame -> cx -> xexpr -> ty -> path ->
 (* Defined attached calls can demand methods after installing receiver arguments.
    Their source arguments are still checked in the original caller context. *)
 | MCAttachedDefinedDemand : forall F C ox ot n args h att Ca ns sm g xs rargs wrap Cd Cp,
-    head ot = Some h -> Attached W h n att ->
+    head ot = Some h -> Attached W h (Lexical.label n) att ->
     ~ (exists m, w_scope W (fr_mod F) NSDetached n = Some (ESym m) /\ mlook ot m (c_mths C) <> None) ->
-    (exists rn ps rt b, ast_of W att = Some (ADFn (RAttached rn) n ps rt (Some b))) ->
+    (exists rn ps rt b, ast_of W att = Some (ADFn (RAttached rn) (Lexical.label n) ps rt (Some b))) ->
     rargs = (match ot with TNom _ xs => xs | _ => [] end) ->
     CtxOf W att Ca ns ->
     PrincipalCx W (fold_left (fun C q => set_ty C (fst q) (snd q)) rargs C) Ca att Cp ->
@@ -3067,14 +3074,14 @@ with MethCall (W : world) (P : xprogram) : frame -> cx -> xexpr -> ty -> path ->
       (wrap (XCallD att (theta_at W Cd att) sm (ox :: xs))) (sg_ret g)
 (* an abstract attached method: a key the context provides ([D36]) *)
 | MCAttachedAbstract : forall F C ox ot n args h att x t,
-    head ot = Some h -> Attached W h n att ->
+    head ot = Some h -> Attached W h (Lexical.label n) att ->
     ~ (exists m, w_scope W (fr_mod F) NSDetached n = Some (ESym m) /\ mlook ot m (c_mths C) <> None) ->
-    (exists rn ps rt, ast_of W att = Some (ADFn (RAttached rn) n ps rt None)) ->
+    (exists rn ps rt, ast_of W att = Some (ADFn (RAttached rn) (Lexical.label n) ps rt None)) ->
     Provided W P F C ox ot att args x t ->
     MethCall W P F C ox ot [n] args x t
 (* [D61] rule 2: no attached method; the detached name in scope *)
 | MCDetached : forall F C ox ot n args m x t,
-    (forall h att, head ot = Some h -> ~ Attached W h n att) ->
+    (forall h att, head ot = Some h -> ~ Attached W h (Lexical.label n) att) ->
     w_scope W (fr_mod F) NSDetached n = Some (ESym m) ->
     Provided W P F C ox ot m args x t ->
     MethCall W P F C ox ot [n] args x t

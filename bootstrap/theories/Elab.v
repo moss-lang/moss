@@ -2168,7 +2168,7 @@ with has_break_s (s : astmt) : bool :=
   | ASBind its =>
       (fix go (l : list (spec * option aexpr)) :=
          match l with [] => false | (_, Some y) :: r => has_break_e y || go r | (_, None) :: r => go r end) its
-  | ASWhile _ _ | ASLoop _ => false
+  | ASUse _ | ASWhile _ _ | ASLoop _ => false
   end.
 
 (* every single-segment name an expression might read as a local *)
@@ -2207,6 +2207,7 @@ with free_names_complete_s (statement : astmt) : list string :=
   | ASBind items => flat_map (fun p => match snd p with
                     | Some value => free_names_complete_e value | None => [] end) items
   | ASWhile condition body => free_names_complete_e condition +++ free_names_complete_b body
+  | ASUse _ => []
   | ASLoop body => free_names_complete_b body
   end.
 Definition free_names_e (_fuel : nat) (x : aexpr) : list string := free_names_complete_e x.
@@ -3623,6 +3624,7 @@ with check_stmt (fuel : nat) (c : cx) (e : env) (s : astmt) {struct fuel}
   match fuel with 0 => deep | S f =>
   let mi := cx_mod c in
   match s with
+  | ASUse _ => err mi "unresolved lexical use"
   | ASLet n t y | ASVar n t y =>
       let mu := match s with ASVar _ _ _ => LVar | _ => LLet end in
       let! declared := match t with

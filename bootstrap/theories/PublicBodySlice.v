@@ -5695,7 +5695,7 @@ Proof.
     try exact (provided_step F C o ox ot0 _ args x t B Do BrkO BrkA Prov).
   pose (sm := A.satisfaction_map Cd Ca th ns).
   assert (Sat : A.Satisfies Cd Ca th ns sm) by (split; [reflexivity|exact Needs]).
-  exact (attached_step F C o ox ot0 _ n args h att Ca ns sm th g xs rargs wrap Cd B Do BrkO BrkA
+  exact (attached_step F C o ox ot0 _ (Lexical.label n) args h att Ca ns sm th g xs rargs wrap Cd B Do BrkO BrkA
     eq_refl Head Att Def Rargs Ctx Dem Sat CT Sig Args RB).
 Qed.
 

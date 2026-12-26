@@ -345,7 +345,7 @@ Proof.
   apply code_effect_bind; [apply code_effect_lift|]. intro g.
   apply code_effect_bind; [apply code_effect_check|intros []].
   destruct (ast_of (e_W E) g) as [syntax|]; [|apply code_effect_fail].
-  destruct syntax as [| | | | | |receiver name parameters result body| |]; try apply code_effect_fail.
+  destruct syntax as [| | | | | |receiver name parameters result body| | | |]; try apply code_effect_fail.
   destruct receiver; try apply code_effect_fail.
   destruct body as [body|].
   - apply code_effect_bind; [apply code_effect_pure|].
@@ -439,7 +439,7 @@ Proof.
     apply code_effect_bind; [apply code_effect_lift|]. intro nominal.
     apply code_effect_bind; [apply code_effect_lift|]. intro attached.
     destruct (ast_of (e_W E) attached) as [syntax|]; [|apply code_effect_fail].
-    destruct syntax as [| | | | | |receiver_kind name ps result body| |]; try apply code_effect_fail.
+    destruct syntax as [| | | | | |receiver_kind name ps result body| | | |]; try apply code_effect_fail.
     destruct receiver_kind; try apply code_effect_fail.
     destruct body; [|apply code_effect_fail].
     destruct (canon C receiver); try apply code_effect_fail.

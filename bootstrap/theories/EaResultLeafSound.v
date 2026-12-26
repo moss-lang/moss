@@ -23,7 +23,7 @@ Proof.
   - destruct (resolve_sym W p pa) as [s|] eqn:Resolve; [|contradiction].
     destruct (w_decl W s) as [d|] eqn:Declared; [|contradiction].
     destruct (d_ast d) as [items declarations|n|n body|n ps arity pay|n|n t init|
-      recv n ps ret body|n items|n ps ins outs body] eqn:Ast.
+      recv n ps ret body|n items|n ps ins outs body | |] eqn:Ast.
     all: try match type of Present with
       | In ?key (if result_already_provided ?a then [] else _) =>
           destruct (result_already_provided a) eqn:Given; [contradiction|];
@@ -39,7 +39,7 @@ Theorem result_leaves_sound : forall W fuel u k,
 Proof.
   intros W fuel u k Present. unfold result_leaves in Present.
   destruct (w_decl W u) as [d|] eqn:Declared; [|contradiction].
-  destruct (d_ast d) as [| | | | | | | |n ps inputs outputs body] eqn:Ast;
+  destruct (d_ast d) as [| | | | | | | |n ps inputs outputs body | |] eqn:Ast;
     try contradiction.
   apply in_flat_map in Present as (sp & Member & Read).
   eapply RL; [exact Declared|exact Ast|exact Member|eapply result_spec_leaves_sound; exact Read].

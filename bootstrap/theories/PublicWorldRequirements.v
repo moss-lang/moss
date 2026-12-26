@@ -37,7 +37,7 @@ Lemma bare_tag_iff : forall W symbol,
 Proof.
   intros W symbol. unfold A.BareTag, A.ast_of, M.kind_sym, world_of; cbn.
   destruct (M.w_decl W symbol) as [[path ast assumes]|]; [|split; [intros [? H]|intro H]; discriminate].
-  destruct ast as [| | | |bare_name| |[]| |]; cbn;
+  destruct ast as [| | | |bare_name| |[]| | | |]; cbn;
     split; try solve [intros [? H]; discriminate || reflexivity];
     intro H; try discriminate; eexists; reflexivity.
 Qed.

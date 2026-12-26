@@ -1562,7 +1562,9 @@ assume Std {
         }
         let statement_start = tstart.read();
         let statement_index = stmts.length();
-        if here(tk_let()) {
+        if accept(tk_use()) {
+          parse_directive(stmts, true);
+        } else if here(tk_let()) {
           advance();
           parse_binding_stmt(stmts, ast::k_st_let());
         } else if here(tk_var()) {
@@ -2013,6 +2015,8 @@ assume Std {
         }
         if accept(tk_bind()) {
           binds.push(parse_bind());
+        } else if accept(tk_use()) {
+          parse_directive(binds, true);
         } else {
           fail();
           skip_one();
@@ -2174,7 +2178,11 @@ assume Std {
         if here(tk_eof()) {
           break;
         }
-        out.push(parse_decl());
+        if accept(tk_use()) {
+          parse_directive(out, true);
+        } else {
+          out.push(parse_decl());
+        }
       }
     }
 

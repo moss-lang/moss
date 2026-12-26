@@ -135,7 +135,7 @@ Proof.
   - discriminate.
   - set (detached := match w_scope W (fr_mod F) NSDetached name with
       | Some (ESym method) => Some method | _ => None end) in Run.
-    set (attached := match head t with Some h => w_attached W h name | None => None end) in Run.
+    set (attached := match head t with Some h => w_attached W h (Lexical.label name) | None => None end) in Run.
     destruct attached as [attached_method|] eqn:Attachment.
     2: {
       destruct detached as [method|] eqn:Detached.
@@ -177,10 +177,11 @@ Proof.
       apply mbind_ok in Run as (d & start & Declaration & Run).
       destruct (w_decl W attached_method) as [declared|] eqn:Declared; [|discriminate Declaration].
       injection Declaration as <- <-.
-      destruct (d_ast declared) as [| | | | | |rcv m ps rt body| |] eqn:Ast; try discriminate Run.
+      destruct (d_ast declared) as [| | | | | |rcv m ps rt body| | | |] eqn:Ast; try discriminate Run.
       destruct rcv as [ | | rn ]; try discriminate Run.
-      pose proof (attached_declaration_name _ _ _ _ _ _ _ _ _ Attached Declared Ast) as <-.
-      assert (ReadAst : ast_of W attached_method = Some (ADFn (RAttached rn) m ps rt body)).
+      pose proof (attached_declaration_name _ _ _ _ _ _ _ _ _ Attached Declared Ast) as Name.
+      subst m.
+      assert (ReadAst : ast_of W attached_method = Some (ADFn (RAttached rn) (Lexical.label name) ps rt body)).
       { unfold ast_of. rewrite Declared. cbn [option_map]. now rewrite Ast. }
       destruct body as [body|].
       * apply mbind_ok in Run as (prepared & start & Read & Run).

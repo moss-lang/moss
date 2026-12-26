@@ -113,7 +113,7 @@ Proof.
       * intro Break. inversion Break; subst; eauto 6.
     + apply break_or_sound; [apply any_break_sound; intros; apply Stmt|apply optional_break_sound, Expr].
   - intros md statement. destruct statement as
-      [name annotation e|name annotation e|name e|items|e body|body|e]; cbn [stmt_breaks];
+      [name annotation e|name annotation e|name e|items|e body|body|e|]; cbn [stmt_breaks];
       try solve [intro Impossible; inversion Impossible];
       try (eapply break_answer_iff with (observed := Breaks W md e);
         [split; [constructor; assumption|intro Break; now inversion Break]|apply Expr]).
@@ -129,7 +129,7 @@ Proof.
         [|intro Break; inversion Break; congruence].
       destruct (w_decl W u) as [d|] eqn:Decl;
         [|intro Break; inversion Break; subst; congruence].
-      destruct (d_ast d) as [| | | | | | | |n ps needs outputs [bodies|]] eqn:Ast;
+      destruct (d_ast d) as [| | | | | | | |n ps needs outputs [bodies|] | |] eqn:Ast;
         try solve [intro Break; inversion Break; subst; congruence].
       eapply break_answer_iff with
         (observed := exists it, In it (concat bodies) /\ ItemBreaks W (d_mod d) it).

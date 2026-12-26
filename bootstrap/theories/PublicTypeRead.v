@@ -143,7 +143,7 @@ Qed.
 
 Lemma payload_tag : forall s xs payload, PayloadOf W s xs payload -> kind_sym W s = Some DKTag.
 Proof. intros s xs payload [? ? d n ps t ? D A _]; unfold kind_sym; rewrite D.
-  destruct (d_ast d) as [| | | | | | | |]; cbn in A |- *; try discriminate; reflexivity. Qed.
+  destruct (d_ast d) as [| | | | | | | | | |]; cbn in A |- *; try discriminate; reflexivity. Qed.
 Lemma bare_tag_payload : forall tag args, BareTag W tag -> PayloadOf W tag args TUnit.
 Proof.
   intros tag args [name Bare]. unfold ast_of in Bare.

@@ -21,7 +21,7 @@ Proof.
     destruct (resolve_sym W p pa) as [symbol|] eqn:Resolve; [|discriminate].
     destruct (w_decl W symbol) as [d|] eqn:Declaration; [|discriminate].
     destruct (d_ast d) as [items declarations|name|name syntax|name parameters arity payload|name|name value_type initial|
-      receiver name parameters result body|name items|name parameters arguments results body] eqn:Ast;
+      receiver name parameters result body|name items|name parameters arguments results body | |] eqn:Ast;
       try discriminate.
     destruct (ctx_spec_items items) as [specs|] eqn:Specs; [|discriminate].
     eapply FRContext; [exact Resolve|exact Declaration|exact Ast|apply ctx_spec_items_sound; exact Specs|].
@@ -35,7 +35,7 @@ Proof.
   intros symbol Checked. unfold is_family in Checked. fold W in Checked.
   destruct (w_decl W symbol) as [d|] eqn:Declaration; [|discriminate].
   destruct (d_ast d) as [items declarations|name|name syntax|name parameters arity payload|name|name value_type initial|
-    receiver name parameters result body|name items|name parameters arguments results body] eqn:Ast;
+    receiver name parameters result body|name items|name parameters arguments results body | |] eqn:Ast;
     try discriminate.
   destruct body as [body|]; [discriminate|].
   apply andb_true_iff in Checked as [Shape Keyed]. apply andb_true_iff in Shape as [Results Names].
@@ -151,7 +151,7 @@ Proof.
     destruct (resolve_sym W p pa) as [symbol_context|] eqn:Resolve; [|discriminate].
     destruct (w_decl W symbol_context) as [d|] eqn:Declaration; [|discriminate].
     destruct (d_ast d) as [items declarations|name|name ty|name parameters arity payload|name|name value_type initial|
-      receiver name parameters result body|name items|name parameters arguments results body] eqn:Ast;
+      receiver name parameters result body|name items|name parameters arguments results body | |] eqn:Ast;
       try discriminate.
     destruct (ctx_spec_items items) as [specs|] eqn:Specs; [|discriminate].
     assert (Items : items = map CISpec specs) by (apply ctx_spec_items_sound; exact Specs).

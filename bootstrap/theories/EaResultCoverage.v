@@ -112,7 +112,7 @@ Lemma method_named_complete : forall p receiver name method,
 Proof.
   intros p receiver name method [Attached|[Absent Scope]]; unfold method_named.
   - unfold AuditBase.Semantics.Elaboration.Attached in Attached. rewrite Attached. reflexivity.
-  - destruct (w_attached W receiver name) as [other|] eqn:Found.
+  - destruct (w_attached W receiver (Lexical.label name)) as [other|] eqn:Found.
     + exfalso. apply (Absent other). exact Found.
     + rewrite Scope. reflexivity.
 Qed.

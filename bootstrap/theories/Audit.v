@@ -9,7 +9,7 @@
 From Stdlib Require Import PrimInt63.
 From Stdlib Require Import String Ascii List Bool Arith.
 From Stdlib Require Strings.Byte.
-From NM Require Surface MossActions MossGrammar.
+From NM Require Surface MossActions MossGrammar Lexical.
 Import ListNotations.
 
 (* ######################################################################## *)
@@ -111,38 +111,31 @@ Inductive Collect (read : string -> option string) :
 (* Track both namespaces and the paths denoted by module aliases. A
    declaration blocks an outer alias even though it has no module path.
    World formation assigns symbol identities and checks collisions. *)
-Definition names := list ((bool * name) * option string).
+Definition names := Lexical.names.
 Fixpoint declared (d : adecl) : names :=
   match d with
+  | ADUse _ => []
+  | ADScopedFunctor x _ _ _ => [((false,x),None)]
   | ADAssume _ ds => flat_map declared ds
   | ADType x | ADAlias x _ | ADTag x _ _ _ | ADBareTag x | ADVal x _ _
   | ADFn RPlain x _ _ _ | ADCtx x _ | ADFunctor x _ _ _ _ => [((false,x), None)]
   | ADFn RDetached x _ _ _ => [((true,x), None)]
   | ADFn (RAttached _) _ _ _ _ => []
   end.
-Definition lookup (env : names) (dot : bool) (x : string) :=
-  find (fun '((d,y),_) => Bool.eqb dot d && String.eqb x y) env.
+Definition lookup := @Lexical.lookup (option string).
 Definition prepared := list (amodule * names).
 Definition at_path (ms : prepared) (p : string) :=
   find (fun kv => String.eqb (am_path (fst kv)) p) ms.
 Definition exports (ms : prepared) (p : string) : names :=
   match at_path ms p with Some (_, env) => env | None => [] end.
-Fixpoint follow (ms : prepared) (env : names) (prefix : path) : option string :=
-  match prefix with
-  | [] => None
-  | x :: rest =>
-      match lookup env false x with
-      | Some (_, Some p) => match rest with [] => Some p | _ => follow ms (exports ms p) rest end
-      | _ => None
-      end
-  end.
+Definition follow (ms : prepared) := Lexical.follow (exports ms).
 
 Definition links := list (string * scope_op).
 Definition result (A : Type) := (A + string)%type.
 Fixpoint selections (ms : prepared) (ds : list directive) (env pub : names)
-    : result (links * names) :=
+    : result (links * names * names) :=
   match ds with
-  | [] => inl ([], pub)
+  | [] => inl ([], pub, env)
   | ImportFile _ _ :: rest => selections ms rest env pub
   | UseFrom prefix item :: rest =>
       match follow ms env prefix with
@@ -152,7 +145,7 @@ Fixpoint selections (ms : prepared) (ds : list directive) (env pub : names)
           let next := fun op local public =>
             match selections ms rest local public with
             | inr msg => inr msg
-            | inl (ls, out) => inl ((p, op) :: ls, out)
+            | inl (ls, out, final) => inl ((p, op) :: ls, out, final)
             end in
           match item with
           | None => next OpenAll (app src env) pub
@@ -182,8 +175,14 @@ Definition assemble (ms : prepared) (outer : string) (m : amodule) : result prep
     (p, if String.prefix "%import" x then LoadFile else BindModule x)) files in
   match selections ms (f_directives f) (app local (exports ms outer)) pub with
   | inr msg => inr (am_path m ++ ": " ++ msg)
-  | inl (ls, out) =>
-      inl ((AModule (am_path m) (negb (String.eqb outer "")) (app imports ls) f, out) :: ms)
+  | inl (ls, out, env) =>
+      match Lexical.normalize (exports ms) env (f_decls f) with
+      | inr msg => inr (am_path m ++ ": " ++ msg)
+      | inl (ds,st) =>
+          let links := app imports (app ls (rev (Lexical.picks st))) in
+          let core := AFile (f_directives f) ds in
+          inl ((AModule (am_path m) (negb (String.eqb outer "")) links core, out) :: ms)
+      end
   end.
 
 (* Each descent consumes one distinct file or encounters a cycle.
@@ -205,7 +204,7 @@ Fixpoint visit (fuel : nat) (raw : list amodule) (outer p : string)
 Definition finish (p e : string) (raw : list amodule) (ms : prepared) : bundle :=
   Bundle e p (map (fun m =>
     match at_path ms (am_path m) with
-    | Some (a, _) => AModule (am_path m) (am_outer a) (am_links a) (am_file m)
+    | Some (a, _) => AModule (am_path m) (am_outer a) (am_links a) (am_file a)
     | None => m end) raw).
 Definition prepare (p e : string) (raw : list amodule) : result bundle :=
   let n := List.length raw in
@@ -1314,7 +1313,7 @@ Definition kind_of (d : adecl) : option dkind :=
   | ADFunctor _ _ _ _ _ => Some DKFunctor
   | ADFn RPlain _ _ _ _ => Some DKFn
   | ADFn _ _ _ _ _ => Some DKMeth
-  | ADAssume _ _ => None
+  | ADUse _ | ADScopedFunctor _ _ _ _ | ADAssume _ _ => None
   end.
 
 (* The name a declaration is filed under: plain names (types, tags,
@@ -1326,7 +1325,7 @@ Definition filed_name (d : adecl) : option (nspace * name) :=
   match d with
   | ADFn RDetached n _ _ _ => Some (NSDetached, n)
   | ADFn (RAttached _) _ _ _ _ => None
-  | ADAssume _ _ => None
+  | ADUse _ | ADScopedFunctor _ _ _ _ | ADAssume _ _ => None
   | _ => match d with
          | ADType n | ADBareTag n | ADAlias n _ | ADTag n _ _ _ | ADVal n _ _ | ADCtx n _
          | ADFunctor n _ _ _ _ | ADFn _ n _ _ _ => Some (NSName, n)
@@ -1423,7 +1422,12 @@ Inductive OrdinaryScope (b : bundle) (W : world) : string -> nspace -> name -> e
 | ScExported : forall p ns n e, Exports b W p ns n e -> OrdinaryScope b W p ns n e
 | ScGlob : forall p m t imp ns n e,
     module_of b p = Some m -> In (t, imp) (scope_links m) -> i_glob imp = true ->
-    Exports b W t ns n e -> OrdinaryScope b W p ns n e.
+    Exports b W t ns n e -> OrdinaryScope b W p ns n e
+| ScLocal : forall p m t imp u e ns,
+    module_of b p = Some m -> In (t, imp) (scope_links m) -> i_glob imp = false ->
+    In u (i_private imp) -> ns = (if u_dot u then NSDetached else NSName) ->
+    Exports b W t ns (u_name u) e ->
+    OrdinaryScope b W p ns (match u_alias u with Some (_, a) => a | None => u_name u end) e.
 
 (* Shadowing points from this module toward the implicit outer scope:
    a local declaration or explicit import hides the matching prelude binding.
@@ -2018,8 +2022,8 @@ Definition RecvTy (W : world) (r : nat) (tm : list (nat * ty)) (t : ty) : Prop :
 (* The method a name `.n` on receiver symbol r means in module p's items:
    the attached one, else the detached one in scope ([D61]). *)
 Definition MethodNamed (W : world) (p : string) (r : nat) (n : name) (m : nat) : Prop :=
-  Attached W r n m \/
-  ((forall m', ~ Attached W r n m') /\ w_scope W p NSDetached n = Some (ESym m)).
+  Attached W r (Lexical.label n) m \/
+  ((forall m', ~ Attached W r (Lexical.label n) m') /\ w_scope W p NSDetached n = Some (ESym m)).
 
 (* The fixed inputs of a functor ([D84] rule 1), here because assuming an
    abstract functor asks them in force (ItemEntries, note 70). *)
@@ -3405,6 +3409,7 @@ with free_statement_names (statement : astmt) : list name :=
   | ASBind bindings => flat_map (fun q => match snd q with
       | Some e => free_names e | None => [] end) bindings
   | ASWhile condition body => free_names condition ++ free_block_names body
+  | ASUse _ => []
   | ASLoop body => free_block_names body
   end.
 End LexicalNames.
@@ -4068,16 +4073,16 @@ Inductive TypesMethodSelection (W : world) (F : frame) (C : cx) (receiver : ty)
     TypesMethodProvision W C receiver m choice g ->
     TypesMethodSelection W F C receiver path (SelectedProvision m choice) g
 | TypesMethodProvisionWins : forall name h attached m choice g,
-    head receiver = Some h -> Attached W h name attached ->
+    head receiver = Some h -> Attached W h (Lexical.label name) attached ->
     w_scope W (fr_mod F) NSDetached name = Some (ESym m) ->
     mlook receiver m (c_mths C) <> None ->
     TypesMethodProvision W C receiver m choice g ->
     TypesMethodSelection W F C receiver [name] (SelectedProvision m choice) g
 | TypesMethodAttachedDefined : forall name h attached formal needs types g demands result,
-    head receiver = Some h -> Attached W h name attached ->
+    head receiver = Some h -> Attached W h (Lexical.label name) attached ->
     ~ (exists m, w_scope W (fr_mod F) NSDetached name = Some (ESym m) /\
       mlook receiver m (c_mths C) <> None) ->
-    (exists rn ps rt b, ast_of W attached = Some (ADFn (RAttached rn) name ps rt (Some b))) ->
+    (exists rn ps rt b, ast_of W attached = Some (ADFn (RAttached rn) (Lexical.label name) ps rt (Some b))) ->
     let receiver_types := match receiver with TNom _ rows => rows | _ => [] end in
     let caller := family_context C receiver_types in
     CtxOf W attached formal needs ->
@@ -4088,14 +4093,14 @@ Inductive TypesMethodSelection (W : world) (F : frame) (C : cx) (receiver : ty)
     TypesMethodSelection W F C receiver [name]
       (SelectedDefinition attached formal needs types demands result) g
 | TypesMethodAttachedAbstract : forall name h attached choice g,
-    head receiver = Some h -> Attached W h name attached ->
+    head receiver = Some h -> Attached W h (Lexical.label name) attached ->
     ~ (exists m, w_scope W (fr_mod F) NSDetached name = Some (ESym m) /\
       mlook receiver m (c_mths C) <> None) ->
-    (exists rn ps rt, ast_of W attached = Some (ADFn (RAttached rn) name ps rt None)) ->
+    (exists rn ps rt, ast_of W attached = Some (ADFn (RAttached rn) (Lexical.label name) ps rt None)) ->
     TypesMethodProvision W C receiver attached choice g ->
     TypesMethodSelection W F C receiver [name] (SelectedProvision attached choice) g
 | TypesMethodDetached : forall name m choice g,
-    (forall h attached, head receiver = Some h -> ~ Attached W h name attached) ->
+    (forall h attached, head receiver = Some h -> ~ Attached W h (Lexical.label name) attached) ->
     w_scope W (fr_mod F) NSDetached name = Some (ESym m) ->
     TypesMethodProvision W C receiver m choice g ->
     TypesMethodSelection W F C receiver [name] (SelectedProvision m choice) g.

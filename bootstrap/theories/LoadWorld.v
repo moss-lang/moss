@@ -188,6 +188,7 @@ Fixpoint declare_walk (fuel : nat) (mi : nat) (st : decl_st) (asm : list aitem)
   | d :: rest =>
       let* st' :=
         match d with
+        | ADUse _ | ADScopedFunctor _ _ _ _ => Bad "unresolved lexical use"
         | ADAssume its inner => declare_walk fuel mi st (asm +++ its) inner
         | ADFn RDetached n ps ret body =>
             let m := ds_mod st in
@@ -316,7 +317,11 @@ Definition link (m : gmod) (target : gmod) (tidx : nat) (imp : scope_op) : res g
     let* nm := bind_all ent_eqb m1 (gm_dotless m1) (gm_exp_dotless target) in
     let* dt := bind_all Nat.eqb m1 (gm_detached m1) (gm_exp_detached target) in
     Good (with_names m1 nm dt (gm_exp_dotless m1) (gm_exp_detached m1))
-  else link_uses m1 target (i_uses imp).
+  else
+    let* public := link_uses m1 target (i_uses imp) in
+    let* local := link_uses public target (i_private imp) in
+    Good (with_names public (gm_dotless local) (gm_detached local)
+                           (gm_exp_dotless public) (gm_exp_detached public)).
 
 (* Explicit bindings remain strict. The outer scope fills gaps last
    using left-biased lookup, without changing what the module exports. *)

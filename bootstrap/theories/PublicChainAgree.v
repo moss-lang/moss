@@ -32,7 +32,7 @@ Proof.
   destruct X as [p s d ns n D Md Fn|p mo t imp u e ns Mo It Gl Iu Ens Ex|p mo t imp a Mo It Al];
     intros Ens' m Ee.
   - injection Ee as <-. subst ns.
-    destruct (d_ast d) as [a1 a2|n0|n0 t0|n0 ps0 arity t0|n0|n0 t0 i0|rcv n' ps rt body|n0 its|n0 ps0 a0 r0 b0] eqn:Ast;
+    destruct (d_ast d) as [a1 a2|n0|n0 t0|n0 ps0 arity t0|n0|n0 t0 i0|rcv n' ps rt body|n0 its|n0 ps0 a0 r0 b0 | |] eqn:Ast;
       cbn in Fn; try discriminate; try (injection Fn as En _; discriminate En).
     destruct rcv; cbn in Fn; try discriminate; try (injection Fn as En _; discriminate En).
     exists d, n', ps, rt, body. split; [exact D|exact Ast].
@@ -46,7 +46,7 @@ Lemma scope_detached : forall p n m, Loaded b p -> w_scope W p NSDetached n = So
   Platform.DetachedMethod W m.
 Proof.
   intros p n m L Sc. apply (proj1 (@wo_scope b W Wo p NSDetached n (ESym m) L)) in Sc.
-  destruct (scope_exports Sc) as [Ex|(mo & t & imp & _ & _ & Ex)];
+  destruct (scope_exports Sc) as [Ex|(mo & t & imp & original & _ & _ & Ex)];
     exact (exports_detached _ _ _ _ Ex eq_refl m eq_refl).
 Qed.
 
@@ -276,7 +276,7 @@ Qed.
 Lemma already_kind : forall a k, kind_of a = Some k -> k = DKTag \/ k = DKAlias ->
   result_already_provided a = true.
 Proof.
-  intros a k K Ek. destruct a as [| | | | | |rcv n ps rt body| | ]; cbn in K; try discriminate;
+  intros a k K Ek. destruct a as [| | | | | |rcv n ps rt body| |  | |]; cbn in K; try discriminate;
     try (destruct rcv); injection K as <-; flat; discriminate || reflexivity.
 Qed.
 

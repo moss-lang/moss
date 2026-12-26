@@ -91,7 +91,7 @@ Proof.
   unfold EaFunctor.abstract_functor, ast_of in Abstract. fold W in Abstract.
   destruct (w_decl W u) as [d|] eqn:Declaration; [|discriminate].
   cbn [option_map] in Abstract.
-  destruct (d_ast d) as [| | | | | | | |name parameters arguments results body]
+  destruct (d_ast d) as [| | | | | | | |name parameters arguments results body | |]
     eqn:Shape; try discriminate Abstract.
   destruct body; [discriminate Abstract|].
   assert (TargetKind : kind_sym W u = Some DKFunctor) by

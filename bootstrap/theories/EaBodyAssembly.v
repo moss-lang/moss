@@ -61,7 +61,7 @@ Proof.
   }
   unfold EaMain.defined_fn in Defined. fold W in Defined.
   destruct (w_decl W symbol) as [d|] eqn:Declared; [|discriminate Defined].
-  destruct (d_ast d) as [| | | | | |rcv name params result body| |] eqn:Ast;
+  destruct (d_ast d) as [| | | | | |rcv name params result body| | | |] eqn:Ast;
     try discriminate Defined.
   destruct body as [body|]; [|discriminate Defined].
   unfold with_msg in Run.
@@ -125,7 +125,7 @@ Proof.
     injection Run as <-. split; [exact State|].
     intros d n syntax initial Found. discriminate Found.
   }
-  destruct (d_ast d) as [| | | | |name annotation initial| | |] eqn:Ast;
+  destruct (d_ast d) as [| | | | |name annotation initial| | | | |] eqn:Ast;
     try solve [injection Run as <-; split; [exact State|];
       intros claimed claimed_name claimed_type claimed_value Found Shape;
       assert (d = claimed) by congruence; subst claimed; rewrite Ast in Shape; discriminate Shape].

@@ -40,7 +40,7 @@ Proof.
   intros f target before after Different Earlier Run.
   unfold EaMain.elaborate_function, EaMain.defined_fn in Run.
   destruct (w_decl (e_W E) f) as [d|] eqn:Declared; [|now injection Run as <-].
-  destruct (d_ast d) as [| | | | | |rcv n ps rt body| |] eqn:Ast; try (now injection Run as <-).
+  destruct (d_ast d) as [| | | | | |rcv n ps rt body| | | |] eqn:Ast; try (now injection Run as <-).
   destruct body as [body|]; [|now injection Run as <-].
   unfold with_msg in Run.
   destruct (EaMain.elab_fn E f before) as [[value state]|message] eqn:Checked; [|discriminate].

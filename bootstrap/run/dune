@@ -8,7 +8,7 @@
  (prelude Extract)
  (extracted_modules
   Ascii Audit AuditBase BaseHost BaseHostScalars BootstrapRun CodeTable ProgramCapTrim InterpreterCompiled InterpreterFast ProgramFastPath InterpreterLazy ProgramPrune BinInt BinNat BinNums
-  LoadWorld LoadListed BinPos Bool0 Byte Byte0 Datatypes Decimal EaBase
+  Lexical LoadWorld LoadListed BinPos Bool0 Byte Byte0 Datatypes Decimal EaBase
   EaAssumptionAtoms EaBind EaBudget EaCall EaCtx EaDecide EaDepth EaExpand EaExpr EaFamily EaFunctor EaLinkSite EaMain
   EaPlatform EaTypes ElabWorld ExecutionModel
   FloatClass Hexadecimal HTrie IntDef List0 ListDef MossX Nat NatDef NatTrie NMap

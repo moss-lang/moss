@@ -629,7 +629,35 @@ assume Std {
       sym_kind.length() - 1
     }
 
-    fn find_attached(m: Int, recv: Int, name: Int): Int {
+    # A private lexical key changes only detached lookup. Attached
+    # methods still compete under the label written after the dot.
+    fn method_label(key: Int): Int {
+      if !ast::is_some(key) { return key; }
+      let start = intern::istarts.get(key);
+      let n = intern::ilens.get(key);
+      if n < 7 { return key; }
+      if intern::ichars.get(start) != char::percent.code() { return key; }
+      if intern::ichars.get(start + 1) != char::u.code() { return key; }
+      if intern::ichars.get(start + 2) != char::s.code() { return key; }
+      if intern::ichars.get(start + 3) != char::e.code() { return key; }
+      var i = 4;
+      while i < n {
+        if intern::ichars.get(start + i) == char::underscore.code() {
+          let cs = int_list();
+          i = i + 1;
+          while i < n {
+            cs.push(intern::ichars.get(start + i));
+            i = i + 1;
+          }
+          return intern::intern_chars(cs);
+        }
+        i = i + 1;
+      }
+      key
+    }
+
+    fn find_attached(m: Int, recv: Int, key: Int): Int {
+      let name = method_label(key);
       var i = 0;
       while i < att_mod.length() {
         if att_mod.get(i) == m {
@@ -767,8 +795,297 @@ assume Std {
       }
     }
 
+    # Local uses lower to private entries before type checking (see
+    # Lexical.v). Each region gets its own unspellable key per spelling
+    # and namespace, so ordinary collision checking still applies.
+    # The environment stores triples (namespace, spelling, key). A
+    # negative namespace marks a value variable, which wins at bare reads.
+    fn nested_env(env: IntList): IntList {
+      let child = int_list();
+      push_bytes(child, env);
+      child
+    }
+
+    fn scoped_name(env: IntList, ns: Int, x: Int, value: Bool): Int {
+      var i = env.length();
+      var name = x;
+      while i > 0 {
+        i = i - 3;
+        if env.get(i + 1) == x {
+          if env.get(i) == ns {
+            if name == x { name = env.get(i + 2); }
+            if !value { return name; }
+          } else if value {
+            if env.get(i) == ast::none() { return x; }
+          }
+        }
+      }
+      name
+    }
+
+    fn scoped_path(env: IntList, path: Int, ns: Int, value: Bool): Int {
+      if !ast::is_some(path) { return path; }
+      let n = ast::path_len(path);
+      if n == 0 { return path; }
+      let x = ast::path_at(path, 0);
+      let y = if n == 1 { scoped_name(env, ns, x, value) }
+        else { scoped_name(env, ns_name(), x, false) };
+      if x == y { return path; }
+      let xs = int_list();
+      xs.push(y);
+      var i = 1;
+      while i < n {
+        xs.push(ast::path_at(path, i));
+        i = i + 1;
+      }
+      ast::path_of(xs)
+    }
+
+    fn region_number(cs: IntList, i: Int) {
+      if i >= 10 { region_number(cs, i / 10); }
+      cs.push(char::digit0.code() + i % 10);
+    }
+
+    fn select_entry(m: Int, region: Int, env: IntList, entry: Int, local: Int, pub: Int) {
+      let ns = ent_ns.get(entry);
+      var key = local;
+      if ast::is_some(region) {
+        let cs = int_list();
+        push_string(cs, "%use");
+        region_number(cs, region);
+        push_string(cs, "_");
+        intern::put_chars(cs, local);
+        key = intern::intern_chars(cs);
+        env.push(ns);
+        env.push(local);
+        env.push(key);
+      }
+      bind_entry(m, ns, key, ent_to.get(entry), ent_is_module.get(entry), pub);
+    }
+
+    fn scoped_run(m: Int, env: IntList, run: Int, n: Int) {
+      var i = 0;
+      while i < n {
+        scoped_node(m, env, ast::kid_at(run, i));
+        i = i + 1;
+      }
+    }
+
+    fn scoped_names(env: IntList, run: Int, n: Int) {
+      var i = 0;
+      while i < n {
+        ast::kids.set(run + i, scoped_name(env, ns_name(), ast::kid_at(run, i), false));
+        i = i + 1;
+      }
+    }
+
+    fn scoped_variable(env: IntList, x: Int) {
+      env.push(ast::none());
+      env.push(x);
+      env.push(x);
+    }
+
+    fn scoped_pattern(m: Int, env: IntList, pat: Int) {
+      if ast::kind_of(pat) == ast::k_pt_path() {
+        let sub = ast::b_of(pat);
+        if ast::is_some(sub) {
+          scoped_pattern(m, env, sub);
+        } else {
+          let path = ast::a_of(pat);
+          if ast::path_len(path) == 1 {
+            let x = ast::path_at(path, 0);
+            if !ast::is_some(find_entry(m, ns_name(), x, false)) { scoped_variable(env, x); }
+          }
+        }
+      } else if ast::kind_of(pat) == ast::k_pt_record() {
+        var i = 0;
+        while i < ast::c_of(pat) {
+          let field = ast::kid_at(ast::b_of(pat), i);
+          if ast::is_some(ast::b_of(field)) {
+            scoped_pattern(m, env, ast::b_of(field));
+          } else {
+            scoped_variable(env, ast::a_of(field));
+          }
+          i = i + 1;
+        }
+      }
+    }
+
+    fn scoped_function(m: Int, env: IntList, ps: Int, n: Int, ret: Int, body: Int) {
+      scoped_run(m, env, ps, n);
+      scoped_node(m, env, ret);
+      let inner = nested_env(env);
+      var i = 0;
+      while i < n {
+        scoped_variable(inner, ast::a_of(ast::kid_at(ps, i)));
+        i = i + 1;
+      }
+      scoped_node(m, inner, body);
+    }
+
+    # Compact away the uses, retaining the original ids of declarations
+    # (already indexed by declare) and the order of executable statements.
+    fn scoped_region(m: Int, env: IntList, region: Int, run: Int, n: Int): Int {
+      var i = 0;
+      var kept = 0;
+      while i < n {
+        let id = ast::kid_at(run, i);
+        let k = ast::kind_of(id);
+        if k == ast::k_d_use() {
+          let saved = location.read();
+          location.write(id + 1);
+          open_module(m, ast::none(), id, region, env);
+          location.write(saved);
+        } else {
+          scoped_node(m, env, id);
+          if k == ast::k_st_let() { scoped_variable(env, ast::a_of(id)); }
+          if k == ast::k_st_var() { scoped_variable(env, ast::a_of(id)); }
+          ast::kids.set(run + kept, id);
+          kept = kept + 1;
+        }
+        i = i + 1;
+      }
+      kept
+    }
+
+    fn scoped_ref(m: Int, env: IntList, id: Int, value: Bool) {
+      ast::na.set(id, scoped_path(env, ast::a_of(id), ns_name(), value));
+      scoped_run(m, env, ast::b_of(id), ast::c_of(id));
+    }
+
+    fn scoped_node(m: Int, env: IntList, id: Int) {
+      if !ast::is_some(id) { return (); }
+      let k = ast::kind_of(id);
+      let a = ast::a_of(id);
+      let b = ast::b_of(id);
+      let c = ast::c_of(id);
+      let d = ast::d_of(id);
+      if k == ast::k_d_assume() {
+        scoped_run(m, env, a, b);
+        ast::nd.set(id, scoped_region(m, nested_env(env), id, c, d));
+      } else if k == ast::k_d_alias() {
+        scoped_node(m, env, b);
+      } else if k == ast::k_d_tag() {
+        scoped_names(env, c, d);
+        scoped_node(m, env, b);
+      } else if k == ast::k_d_val() {
+        scoped_node(m, env, b);
+        scoped_node(m, env, c);
+      } else if k == ast::k_d_fn() {
+        scoped_function(m, env, ast::fn_params(id), ast::fn_nparams(id), ast::fn_ret(id), ast::fn_body(id));
+      } else if k == ast::k_d_context() {
+        scoped_run(m, env, b, c);
+      } else if k == ast::k_d_functor() {
+        scoped_names(env, ast::fu_params(id), ast::fu_nparams(id));
+        scoped_run(m, env, ast::fu_args(id), ast::fu_nargs(id));
+        scoped_run(m, env, ast::fu_res(id), ast::fu_nres(id));
+        let n = scoped_region(m, nested_env(env), id, ast::fu_binds(id), ast::fu_nbinds(id));
+        ast::kids.set(a + 6, n);
+      } else if k == ast::k_spec() {
+        ast::na.set(id, scoped_path(env, a, ns_name(), false));
+        ast::nb.set(id, scoped_name(env, ns_detached(), b, false));
+        scoped_run(m, env, c, d);
+      } else if k == ast::k_eq() {
+        scoped_node(m, env, a);
+        scoped_node(m, env, b);
+        scoped_run(m, env, c, d);
+      } else if k == ast::k_binding() {
+        ast::na.set(id, scoped_path(env, a, ns_name(), false));
+        scoped_node(m, env, b);
+      } else if k == ast::k_param() {
+        scoped_node(m, env, b);
+      } else if k == ast::k_ty_ref() {
+        scoped_ref(m, env, id, false);
+      } else if k == ast::k_ty_record() {
+        scoped_run(m, env, a, b);
+      } else if k == ast::k_ty_union() {
+        scoped_run(m, env, a, b);
+      } else if k == ast::k_ty_field() {
+        scoped_node(m, env, b);
+      } else if k == ast::k_ex_path() {
+        scoped_ref(m, env, id, true);
+      } else if k == ast::k_ex_call() {
+        scoped_ref(m, env, a, false);
+        scoped_run(m, env, b, c);
+        scoped_node(m, env, d);
+      } else if k == ast::k_ex_field() {
+        scoped_node(m, env, a);
+      } else if k == ast::k_ex_method() {
+        scoped_node(m, env, a);
+        ast::nb.set(id, scoped_path(env, b, ns_detached(), false));
+        scoped_run(m, env, c, d);
+      } else if k == ast::k_ex_record() {
+        if ast::is_some(a) { scoped_ref(m, env, a, false); }
+        scoped_run(m, env, b, c);
+      } else if k == ast::k_ex_rfield() {
+        if ast::is_some(b) {
+          scoped_node(m, env, b);
+        } else {
+          let y = scoped_name(env, ns_name(), a, true);
+          if y != a {
+            let xs = int_list();
+            xs.push(y);
+            ast::nb.set(id, ast::node4(ast::k_ex_path(), ast::path_of(xs), ast::none(), 0, 0));
+          }
+        }
+      } else if k == ast::k_ex_if() {
+        scoped_node(m, env, a);
+        scoped_node(m, env, b);
+        scoped_node(m, env, c);
+      } else if k == ast::k_ex_match() {
+        scoped_node(m, env, a);
+        scoped_run(m, env, b, c);
+      } else if k == ast::k_arm() {
+        scoped_node(m, env, a);
+        let inner = nested_env(env);
+        scoped_pattern(m, inner, a);
+        scoped_node(m, inner, b);
+      } else if k == ast::k_pt_path() {
+        ast::na.set(id, scoped_path(env, a, ns_name(), false));
+        scoped_node(m, env, b);
+      } else if k == ast::k_pt_record() {
+        ast::na.set(id, scoped_path(env, a, ns_name(), false));
+        scoped_run(m, env, b, c);
+      } else if k == ast::k_pt_field() {
+        scoped_node(m, env, b);
+      } else if k == ast::k_ex_return() {
+        scoped_node(m, env, a);
+      } else if k == ast::k_ex_block() {
+        let inner = nested_env(env);
+        ast::nb.set(id, scoped_region(m, inner, id, a, b));
+        scoped_node(m, inner, c);
+      } else if k == ast::k_ex_unary() {
+        scoped_node(m, env, b);
+      } else if k == ast::k_ex_binary() {
+        scoped_node(m, env, b);
+        scoped_run(m, env, c, 1);
+      } else if k == ast::k_ex_lambda() {
+        scoped_function(m, env, a, b, c, d);
+      } else if k == ast::k_st_let() {
+        scoped_node(m, env, b);
+        scoped_node(m, env, c);
+      } else if k == ast::k_st_var() {
+        scoped_node(m, env, b);
+        scoped_node(m, env, c);
+      } else if k == ast::k_st_assign() {
+        scoped_node(m, env, b);
+      } else if k == ast::k_st_bind() {
+        scoped_run(m, env, a, b);
+      } else if k == ast::k_st_item() {
+        scoped_node(m, env, a);
+        scoped_node(m, env, b);
+      } else if k == ast::k_st_while() {
+        scoped_node(m, env, a);
+        scoped_node(m, env, b);
+      } else if k == ast::k_st_loop() {
+        scoped_node(m, env, a);
+      } else if k == ast::k_st_expr() {
+        scoped_node(m, env, a);
+      }
+    }
+
     # Open a module or select one of its exports.
-    fn link(m: Int, target: Int, d: Int) {
+    fn link(m: Int, target: Int, d: Int, region: Int, env: IntList) {
       let name = ast::b_of(d);
       if !ast::is_some(name) {
         var i = 0;
@@ -776,7 +1093,7 @@ assume Std {
           if ent_mod.get(i) == target {
             if ent_pub.get(i) == 1 {
               # A glob does not re-export what it brings in (D9).
-              bind_entry(m, ent_ns.get(i), ent_name.get(i), ent_to.get(i), ent_is_module.get(i), 0);
+              select_entry(m, region, env, i, ent_name.get(i), 0);
             }
           }
           i = i + 1;
@@ -788,7 +1105,7 @@ assume Std {
       let ns = if ast::c_of(d) == 1 { ns_detached() } else { ns_name() };
       let entry = find_entry(target, ns, name, true);
       if ast::is_some(entry) {
-        bind_entry(m, ns, local, ent_to.get(entry), ent_is_module.get(entry), 1);
+        select_entry(m, region, env, entry, local, if ast::is_some(region) { 0 } else { 1 });
       } else {
         error(e_export(), m, name);
       }
@@ -881,12 +1198,12 @@ assume Std {
       ast::none()
     }
 
-    fn open_module(m: Int, outer: Int, d: Int) {
-      let path = ast::a_of(d);
+    fn open_module(m: Int, outer: Int, d: Int, region: Int, env: IntList) {
+      let path = scoped_path(env, ast::a_of(d), ns_name(), false);
       let entry = resolve_entry(m, outer, path, ast::path_len(path), false);
       if ast::is_some(entry) {
         if ent_is_module.get(entry) == 1 {
-          link(m, ent_to.get(entry), d);
+          link(m, ent_to.get(entry), d, region, env);
           return ();
         }
       }
@@ -929,7 +1246,15 @@ assume Std {
           return ();
         }
         mstate.set(m, 1);
+        var node = ast::nkind.length();
         parse_module(m);
+        let valid = syntax::errs.read() == 0;
+        var uses = 0;
+        while node < ast::nkind.length() {
+          if ast::kind_of(node) == ast::k_d_use() { uses = uses + 1; }
+          node = node + 1;
+        }
+        let env = int_list();
         declare(m);
         # Bind every file alias before processing uses in source order.
         var i = 0;
@@ -951,12 +1276,18 @@ assume Std {
           if ast::kind_of(d) == ast::k_d_use() {
             let saved = location.read();
             location.write(d + 1);
-            open_module(m, outer, d);
+            open_module(m, outer, d, ast::none(), env);
+            uses = uses - 1;
             location.write(saved);
           }
           i = i + 1;
         }
         if ast::is_some(outer) { inherit_scope(m, outer); }
+        if valid {
+          if uses > 0 {
+            scoped_run(m, env, mroots.get(m), root_count(m));
+          }
+        }
         mstate.set(m, 2);
       }
 

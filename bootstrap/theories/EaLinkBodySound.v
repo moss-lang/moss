@@ -343,7 +343,7 @@ Proof.
   { injection Run as <- <-. split; [exact (Cache _ _ _ CacheRead)|now split]. }
   apply EaControlSound.mbind_ok in Run as (dg & s1 & Read & Run).
   apply successful_link_lift in Read as [Provider ->].
-  destruct (d_ast dg) as [| | | | | | | |name parameters inputs results body] eqn:Ast; try discriminate Run.
+  destruct (d_ast dg) as [| | | | | | | |name parameters inputs results body | |] eqn:Ast; try discriminate Run.
   destruct body as [bodies|]; [|discriminate Run].
   apply EaControlSound.mbind_ok in Run as ([Cu nsu] & s2 & Read & Run).
   apply successful_link_lift in Read as [TargetContext ->].

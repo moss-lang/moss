@@ -585,7 +585,7 @@ Proof.
        - intros * Read' Ast'. congruence.
        - intros d Read'. congruence. }
   specialize (Form d Read).
-  destruct (d_ast d) as [| | | | |n ann initial|receiver n params ann body| |] eqn:Ast.
+  destruct (d_ast d) as [| | | | |n ann initial|receiver n params ann body| | | |] eqn:Ast.
   all: try solve [exists [], [], lo; split; [apply incl_nil_l|]; split; [constructor|];
     split; [apply placements_empty|]; intros P _ _;
     split; [intros * OtherRead OtherAst; congruence|

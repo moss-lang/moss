@@ -211,7 +211,7 @@ Proof.
   unfold platform_entry, mbind, ret, fail in Checked. cbv zeta in Checked. fold W in Checked.
   destruct (w_decl W f) as [declaration|] eqn:Decl; [|discriminate].
   destruct (platform_modb E (d_mod declaration)) eqn:ModuleOk; [|discriminate].
-  destruct (d_ast declaration) as [| | | | | |receiver name params result body| |] eqn:Ast; try discriminate.
+  destruct (d_ast declaration) as [| | | | | |receiver name params result body| | | |] eqn:Ast; try discriminate.
   destruct receiver; try discriminate.
   destruct (prim_of_name name) as [operation|] eqn:Primitive; [|discriminate].
   destruct (at_key E (P.entry_view W C) (IFn f) operation && handles_read E (P.entry_view W C) (IFn f)) eqn:Checks; [|discriminate].
@@ -229,7 +229,7 @@ Proof.
   intros [| | |receiver method theta|] operation Checked; try discriminate.
   cbn [method_primitive] in Checked. fold W in Checked.
   destruct (w_decl W method) as [d|] eqn:Decl; [|discriminate].
-  destruct (d_ast d) as [| | | | | |form name params result body| |] eqn:Ast; try discriminate.
+  destruct (d_ast d) as [| | | | | |form name params result body| | | |] eqn:Ast; try discriminate.
   exists receiver, method, theta, d, form, name, params, result, body. repeat split; try assumption.
   destruct form as [| |receiver_path]; try discriminate.
   - destruct (String.eqb name "boxed") eqn:Box.
@@ -394,7 +394,7 @@ Proof.
   unfold platform_entry, mbind, ret, fail in Run. cbv zeta in Run. fold W in Run.
   destruct (w_decl W u) as [declaration|] eqn:Decl; [|discriminate].
   destruct (platform_modb E (d_mod declaration)) eqn:ModuleOk; [|discriminate].
-  destruct (d_ast declaration) as [| | | | | | | |name params arguments results body] eqn:Ast; try discriminate.
+  destruct (d_ast declaration) as [| | | | | | | |name params arguments results body | |] eqn:Ast; try discriminate.
   destruct body; try discriminate.
   destruct (platform_code E u) as [code|] eqn:Code; [|discriminate].
   change ((match emit_fun_code code before with
@@ -489,7 +489,7 @@ Proof.
   assert (MainKind : kind_sym W main = Some DKFn).
   { unfold ast_of in Kind. fold W in Kind. unfold kind_sym.
     destruct (w_decl W main) as [d|] eqn:Decl; [|discriminate Kind].
-    cbn [option_map] in Kind. destruct (d_ast d) as [| | | | | |form name params result body| |] eqn:Ast; try discriminate Kind.
+    cbn [option_map] in Kind. destruct (d_ast d) as [| | | | | |form name params result body| | | |] eqn:Ast; try discriminate Kind.
     destruct form; try discriminate Kind. reflexivity. }
   clear Kind kind_result.
   apply EaControlSound.mbind_ok in Run as (_ & start & _ & Run).

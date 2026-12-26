@@ -157,6 +157,35 @@ Fixpoint read_pat (fuel : nat) (x : sx) : res apat :=
       end
   end.
 
+(* `.name>alias`: a use item, with the dots that mark detached names. *)
+Definition read_use_side (s : string) : bool * name :=
+  match s with
+  | String "."%char r => (true, r)
+  | _ => (false, s)
+  end.
+
+Fixpoint split_gt (cs : list ascii) (acc : list ascii) : list ascii * option (list ascii) :=
+  match cs with
+  | [] => (rev acc, None)
+  | ">"%char :: r => (rev acc, Some r)
+  | c :: r => split_gt r (c :: acc)
+  end.
+
+Definition read_use (x : sx) : res ause :=
+  let* s := atom x in
+  let (l, r) := split_gt (list_ascii_of_string s) [] in
+  let (d, n) := read_use_side (string_of_list_ascii l) in
+  Good (AUse d n (option_map (fun r => read_use_side (string_of_list_ascii r)) r)).
+
+Definition read_import (x : sx) : res directive :=
+  match x with
+  | SL false [SA "L"; SA p; SA "*"] => Good (UseFrom (split_path p) None)
+  | SL false [SA "L"; SA p; SL true [u]] =>
+      let* u' := read_use u in Good (UseFrom (split_path p) (Some u'))
+  | SL false [SA "L"; SA p; SA a] => Good (ImportFile p a)
+  | _ => bad "directive"
+  end.
+
 Fixpoint read_expr (fuel : nat) (x : sx) : res aexpr :=
   match fuel with
   | 0 => bad "too deep"
@@ -261,6 +290,7 @@ with read_stmt (fuel : nat) (x : sx) : res astmt :=
           let* c' := read_expr k c in let* b' := read_block k b in Good (ASWhile c' b')
       | SL false [SA "B"; b] => let* b' := read_block k b in Good (ASLoop b')
       | SL false [SA "C"; e] => let* e' := read_expr k e in Good (ASExpr e')
+      | SL false (SA "L" :: _) => let* d := read_import x in Good (ASUse d)
       | _ => bad "statement"
       end
   end
@@ -350,41 +380,13 @@ Fixpoint read_decl (fuel : nat) (x : sx) : res adecl :=
           let* r' := rmap (read_spec k) r in
           let* b' := (match b with
                       | SA "_" => Good None
-                      | SL true bs => let* l := rmap (read_bind k) bs in Good (Some l)
+                      | SL true bs => let* l := rmap (read_stmt k) bs in Good (Some l)
                       | _ => bad "functor body"
                       end) in
-          Good (ADFunctor n ps a' r' b')
+          Good (parsed_functor n ps a' r' b')
+      | SL false (SA "L" :: _) => let* d := read_import x in Good (ADUse d)
       | _ => bad "declaration"
       end
-  end.
-
-(* `.name>alias`: a use item, with the dots that mark detached names. *)
-Definition read_use_side (s : string) : bool * name :=
-  match s with
-  | String "."%char r => (true, r)
-  | _ => (false, s)
-  end.
-
-Fixpoint split_gt (cs : list ascii) (acc : list ascii) : list ascii * option (list ascii) :=
-  match cs with
-  | [] => (rev acc, None)
-  | ">"%char :: r => (rev acc, Some r)
-  | c :: r => split_gt r (c :: acc)
-  end.
-
-Definition read_use (x : sx) : res ause :=
-  let* s := atom x in
-  let (l, r) := split_gt (list_ascii_of_string s) [] in
-  let (d, n) := read_use_side (string_of_list_ascii l) in
-  Good (AUse d n (option_map (fun r => read_use_side (string_of_list_ascii r)) r)).
-
-Definition read_import (x : sx) : res directive :=
-  match x with
-  | SL false [SA "L"; SA p; SA "*"] => Good (UseFrom (split_path p) None)
-  | SL false [SA "L"; SA p; SL true [u]] =>
-      let* u' := read_use u in Good (UseFrom (split_path p) (Some u'))
-  | SL false [SA "L"; SA p; SA a] => Good (ImportFile p a)
-  | _ => bad "directive"
   end.
 
 Definition dump_fuel : nat := 100000.
@@ -457,6 +459,17 @@ Fixpoint dpat (p : apat) : sx :=
   | APRec q fs => nd "F" [dopt dpath q; sl (map (fun '(x, s) => nd "G" [SA x; dopt dpat s]) fs)]
   end.
 
+Definition duse_side (d : bool) (x : name) : string := (if d then "." else "") ++ x.
+Definition duse (u : ause) : sx :=
+  SA (duse_side (u_dot u) (u_name u) ++
+      match u_alias u with None => "" | Some (d, y) => ">" ++ duse_side d y end).
+
+Definition dimport (i : directive) : sx :=
+  match i with
+  | ImportFile p a => nd "L" [SA p; SA a]
+  | UseFrom p u => nd "L" [dpath p; match u with None => SA "*" | Some v => sl [duse v] end]
+  end.
+
 Fixpoint dexpr (e : aexpr) : sx :=
   match e with
   | AEUnit => nd "i" []
@@ -486,6 +499,7 @@ with dblock (b : ablock) : sx :=
   end
 with dstmt (s : astmt) : sx :=
   match s with
+  | ASUse d => dimport d
   | ASLet x t e => nd "v" [SA x; dopt dty t; dexpr e]
   | ASVar x t e => nd "w" [SA x; dopt dty t; dexpr e]
   | ASAssign x e => nd "x" [SA x; dexpr e]
@@ -512,6 +526,9 @@ Definition dcitem (it : citem) : sx :=
 
 Fixpoint ddecl (d : adecl) : sx :=
   match d with
+  | ADUse u => dimport u
+  | ADScopedFunctor x args res ss =>
+      nd "U" [SA x; SA "_"; sl (map dspec args); sl (map dspec res); sl (map dstmt ss)]
   | ADAssume its ds => nd "M" [sl (map dassume its); sl (map ddecl ds)]
   | ADType x => nd "N" [SA x]
   | ADAlias x t => nd "O" [SA x; dty t]
@@ -526,17 +543,6 @@ Fixpoint ddecl (d : adecl) : sx :=
   | ADFunctor x ps args res body =>
       nd "U" [SA x; dopt (fun l => sl (map SA l)) ps; sl (map dspec args); sl (map dspec res);
               dopt (fun bs => sl (map dbind bs)) body]
-  end.
-
-Definition duse_side (d : bool) (x : name) : string := (if d then "." else "") ++ x.
-Definition duse (u : ause) : sx :=
-  SA (duse_side (u_dot u) (u_name u) ++
-      match u_alias u with None => "" | Some (d, y) => ">" ++ duse_side d y end).
-
-Definition dimport (i : directive) : sx :=
-  match i with
-  | ImportFile p a => nd "L" [SA p; SA a]
-  | UseFrom p u => nd "L" [dpath p; match u with None => SA "*" | Some v => sl [duse v] end]
   end.
 
 Definition dump_file (f : afile) : sx :=

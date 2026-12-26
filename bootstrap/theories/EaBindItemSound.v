@@ -172,7 +172,7 @@ Proof.
       cbn [mbind ret] in Run; [|discriminate].
     destruct (w_decl W u) as [d|] eqn:Decl; cbn [mbind ret] in Run; [|discriminate].
     destruct (d_ast d) as [|name| | | |name annotation initial|recv name params output body| |
-      name params inputs outputs bodies] eqn:Ast;
+      name params inputs outputs bodies | |] eqn:Ast;
       try solve [destruct rhs; discriminate].
     + destruct rhs as [syntax|]; [|discriminate].
       destruct syntax as [| |target arguments| | | | | | | | | | | | | |]; try discriminate.
@@ -202,7 +202,7 @@ Proof.
         destruct (resolve_sym W (fr_mod F) provider) as [g|] eqn:Read;
           cbn [mbind ret] in Run; [|discriminate].
         destruct (ast_of W g) as [source|] eqn:Source; [|discriminate].
-        destruct source as [| | | | | | | |pn ps pi po code]; try discriminate.
+        destruct source as [| | | | | | | |pn ps pi po code | |]; try discriminate.
         assert (Kind : kind_sym W g = Some DKFunctor).
         { unfold ast_of, kind_sym in *. destruct (w_decl W g); [|discriminate].
           injection Source as Source. now rewrite Source. }

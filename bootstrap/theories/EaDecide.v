@@ -78,7 +78,7 @@ with stmt_breaks (n : nat) (md : string) (s : astmt) {struct n} : option bool :=
       | ASLet _ _ y | ASVar _ _ y | ASAssign _ y | ASExpr y => breaks n' md y
       | ASBind its => any_break (item_breaks n' md) its
       | ASWhile c _ => breaks n' md c
-      | ASLoop _ => Some false
+      | ASUse _ | ASLoop _ => Some false
       end
   end
 with item_breaks (n : nat) (md : string) (it : spec * option aexpr) {struct n} : option bool :=
@@ -237,6 +237,7 @@ with stmt_names (n : nat) (md : string) (s : astmt) {struct n} : list name :=
       | ASAssign _ y | ASExpr y => ex_names n' md y
       | ASBind its => flat_map (item_names n' md) its
       | ASWhile c b => ex_names n' md c ++ block_names n' md b
+      | ASUse _ => []
       | ASLoop b => block_names n' md b
       end
   end

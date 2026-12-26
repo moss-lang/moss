@@ -118,7 +118,7 @@ Proof.
       * apply rbind_ok in Run as (d & Declaration & Run).
         rewrite Declaration. cbn [rbind].
         destruct (d_ast d) as [items declarations|n|n body|n params arity payload|n|n value init|
-          receiver n params result body|n items|n params inputs outputs body] eqn:Ast;
+          receiver n params result body|n items|n params inputs outputs body | |] eqn:Ast;
           try discriminate.
         apply rbind_ok in Run as (rows & Bindings & Run).
         rewrite (BracketRead _ _ _ _ _ _ _ Resolved Agree Bindings). cbn [rbind].

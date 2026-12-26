@@ -328,16 +328,16 @@ with MethCall (W : world) (P : program) : frame -> cx -> expr -> ty -> path -> l
 (* [D77] rule 4: the provision of the detached name in scope wins over an
    attached method, wherever the context provides it at the receiver *)
 | MCProvisionWins : forall F C ox ot n args h att m x t,
-    head ot = Some h -> Attached W h n att ->
+    head ot = Some h -> Attached W h (Lexical.label n) att ->
     w_scope W (fr_mod F) NSDetached n = Some (ESym m) -> mlook ot m (c_mths C) <> None ->
     Provided W P F C ox ot m args x t ->
     MethCall W P F C ox ot [n] args x t
 (* [D61] rule 1, a defined attached method: a direct call, at the
    receiver's instantiation ([D74]) *)
 | MCAttachedDefined : forall F C ox ot n args h att Ca ns th g xs rargs demands Cd,
-    head ot = Some h -> Attached W h n att ->
+    head ot = Some h -> Attached W h (Lexical.label n) att ->
     ~ (exists m, w_scope W (fr_mod F) NSDetached n = Some (ESym m) /\ mlook ot m (c_mths C) <> None) ->
-    (exists rn ps rt b, ast_of W att = Some (ADFn (RAttached rn) n ps rt (Some b))) ->
+    (exists rn ps rt b, ast_of W att = Some (ADFn (RAttached rn) (Lexical.label n) ps rt (Some b))) ->
     rargs = (match ot with TNom _ xs => xs | _ => [] end) ->
     CtxOf W att Ca ns ->
     Demand W (fold_left (fun C q => set_ty C (fst q) (snd q)) rargs C)
@@ -350,14 +350,14 @@ with MethCall (W : world) (P : program) : frame -> cx -> expr -> ty -> path -> l
       (translate_demands (family_context C rargs) demands (translate_call Cd Ca att th ns (ox :: xs))) (sg_ret g)
 (* an abstract attached method: a key the context provides ([D36]) *)
 | MCAttachedAbstract : forall F C ox ot n args h att x t,
-    head ot = Some h -> Attached W h n att ->
+    head ot = Some h -> Attached W h (Lexical.label n) att ->
     ~ (exists m, w_scope W (fr_mod F) NSDetached n = Some (ESym m) /\ mlook ot m (c_mths C) <> None) ->
-    (exists rn ps rt, ast_of W att = Some (ADFn (RAttached rn) n ps rt None)) ->
+    (exists rn ps rt, ast_of W att = Some (ADFn (RAttached rn) (Lexical.label n) ps rt None)) ->
     Provided W P F C ox ot att args x t ->
     MethCall W P F C ox ot [n] args x t
 (* [D61] rule 2: no attached method; the detached name in scope *)
 | MCDetached : forall F C ox ot n args m x t,
-    (forall h att, head ot = Some h -> ~ Attached W h n att) ->
+    (forall h att, head ot = Some h -> ~ Attached W h (Lexical.label n) att) ->
     w_scope W (fr_mod F) NSDetached n = Some (ESym m) ->
     Provided W P F C ox ot m args x t ->
     MethCall W P F C ox ot [n] args x t

@@ -102,7 +102,7 @@ Proof.
   intros P symbol Constants Run d Declared.
   unfold EaMain.decl_forms in Run. cbv zeta in Run. fold W in Run. rewrite Declared in Run.
   destruct (d_ast d) as [assumes declarations|n|n t|n ps arity t|n|n t initial|
-    recv n ps ret body|n items|n ps a r bodies] eqn:Ast; try exact I.
+    recv n ps ret body|n items|n ps a r bodies | |] eqn:Ast; try exact I.
   - apply rbind_ok in Run as (ignored & _ & Run).
     apply rbind_ok in Run as (tau & Read & _).
     rewrite as_written_self_all in Read. do 2 eexists. eapply ty_of_sound; exact Read.
@@ -202,7 +202,7 @@ Lemma checked_functor_result_read : forall E bound u,
 Proof.
   intros E bound u Bounded Checks Kind. unfold kind_sym in Kind.
   destruct (w_decl (e_W E) u) as [d|] eqn:Declared; [|discriminate].
-  destruct (d_ast d) as [| | | | | |receiver fn_name fn_params fn_result fn_body| |name parameters arguments results bodies]
+  destruct (d_ast d) as [| | | | | |receiver fn_name fn_params fn_result fn_body| |name parameters arguments results bodies | |]
     eqn:Ast; try discriminate Kind.
   1: destruct receiver; discriminate Kind.
   assert (Present : In u (seq 0 bound)) by

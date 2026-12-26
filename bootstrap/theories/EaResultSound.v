@@ -123,7 +123,7 @@ Proof.
            destruct (d_ast d) as [items declarations|declaration_name|declaration_name body|
              declaration_name parameters payload|declaration_name|declaration_name value_type initial|
              receiver declaration_name parameters result body|declaration_name items|
-             declaration_name parameters arguments results body] eqn:Ast; try contradiction.
+             declaration_name parameters arguments results body | |] eqn:Ast; try contradiction.
            ++ destruct (pmem (self, symbol) stack) eqn:Seen; [contradiction|].
               apply pmem_false_spec in Seen.
               assert (Next : stack_ok ((self, symbol) :: stack)).

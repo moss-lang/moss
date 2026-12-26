@@ -45,8 +45,9 @@ Lemma scope_good : forall p ns n e, Loaded b p -> w_scope W p ns n = Some e -> G
 Proof.
   intros p ns n e Lp S. apply (proj1 (@wo_scope b W Wo p ns n e Lp)) in S.
   destruct S as [p ns n e Os|p m ns n e M Pre Ex _].
-  - destruct Os as [p ns n e Ex|p m t imp ns n e M I _ Ex].
+  - destruct Os as [p ns n e Ex|p m t imp ns n e M I _ Ex|p m t imp u e ns M I _ _ _ Ex].
     + exact (exports_good _ _ _ _ Ex Lp).
+    + apply (exports_good _ _ _ _ Ex). eapply LoadImport; [exact Lp|exact M|apply explicit_in_imports; exact I].
     + apply (exports_good _ _ _ _ Ex). eapply LoadImport; [exact Lp|exact M|apply explicit_in_imports; exact I].
   - apply (exports_good _ _ _ _ Ex). eapply LoadImport; [exact Lp|exact M|apply outer_scope_dependency; exact Pre].
 Qed.
@@ -119,7 +120,7 @@ Lemma no_nominal_body : forall s k,
 Proof.
   intros s k Kind NoBody. unfold has_nominal_body, BareTag, ast_of, kind_sym in *.
   destruct (w_decl W s) as [[module ast assumes]|]; [|discriminate].
-  destruct ast as [| | | |bare_name| |[ | | ]| |]; cbn in *; try discriminate;
+  destruct ast as [| | | |bare_name| |[ | | ]| | | |]; cbn in *; try discriminate;
     injection Kind as <-; try (right; split; discriminate).
   left. exists bare_name. reflexivity.
 Qed.
@@ -180,7 +181,7 @@ Qed.
 Lemma method_named_declared : forall p r dn m, Loaded b p -> MethodNamed W p r dn m -> w_decl W m <> None.
 Proof.
   intros p r dn m Lp [At|[_ S]].
-  - apply (proj1 (@wo_attached b W Wo r dn m)) in At. destruct At as [d [_ [_ [_ [_ [D _]]]]]].
+  - apply (proj1 (@wo_attached b W Wo r (Lexical.label dn) m)) in At. destruct At as [d [_ [_ [_ [_ [D _]]]]]].
     rewrite D. discriminate.
   - exact (scope_good _ _ _ _ Lp S).
 Qed.

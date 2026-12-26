@@ -19,6 +19,7 @@ TRUSTED_DEFINITIONS = (
     "Audit.v",
     "AuditBase.v",
     "Surface.v",
+    "Lexical.v",
     "MossActions.v",
     "MossGrammar.vy",
 )

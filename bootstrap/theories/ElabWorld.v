@@ -507,9 +507,10 @@ Defined.
 
 Lemma ordinary_ctx : forall b p ns n e, AE.OrdinaryScope b W p ns n e -> AE.OrdinaryScope b W' p ns n e.
 Proof.
-  intros b p ns n e H. destruct H as [p ns n e H | p m t imp ns n e Hm Hin Hg H].
+  intros b p ns n e H. destruct H as [p ns n e H | p m t imp ns n e Hm Hin Hg H | p m t imp u e ns Hm Hin Hg Hu Hns H].
   - apply AE.ScExported, exports_ctx, H.
   - eapply AE.ScGlob; [exact Hm | exact Hin | exact Hg | apply exports_ctx, H].
+  - eapply AE.ScLocal; [exact Hm | exact Hin | exact Hg | exact Hu | exact Hns | apply exports_ctx, H].
 Qed.
 
 Lemma resolve_rest_ctx : forall e segs, AE.resolve_rest W e segs = AE.resolve_rest W' e segs.
