@@ -816,7 +816,7 @@ assume Std {
             if name == x { name = env.get(i + 2); }
             if !value { return name; }
           } else if value {
-            if env.get(i) == ast::none() { return x; }
+            if env.get(i) == ast::none() { return env.get(i + 2); }
           }
         }
       }
@@ -879,22 +879,39 @@ assume Std {
       }
     }
 
-    fn scoped_variable(env: IntList, x: Int) {
+    # Equal names in one parameter list or pattern keep the same key,
+    # so renaming cannot turn duplicate binders into distinct parameters.
+    fn scoped_variable(env: IntList, start: Int, x: Int): Int {
+      var i = start;
+      while i < env.length() {
+        if env.get(i + 1) == x { return env.get(i + 2); }
+        i = i + 3;
+      }
+      let key = intern::fresh_local(x);
       env.push(ast::none());
       env.push(x);
-      env.push(x);
+      env.push(key);
+      key
     }
 
-    fn scoped_pattern(m: Int, env: IntList, pat: Int) {
+    fn local_path(env: IntList, start: Int, x: Int): Int {
+      let xs = int_list();
+      xs.push(scoped_variable(env, start, x));
+      ast::path_of(xs)
+    }
+
+    fn scoped_pattern(m: Int, env: IntList, start: Int, pat: Int) {
       if ast::kind_of(pat) == ast::k_pt_path() {
         let sub = ast::b_of(pat);
         if ast::is_some(sub) {
-          scoped_pattern(m, env, sub);
+          scoped_pattern(m, env, start, sub);
         } else {
           let path = ast::a_of(pat);
           if ast::path_len(path) == 1 {
             let x = ast::path_at(path, 0);
-            if !ast::is_some(find_entry(m, ns_name(), x, false)) { scoped_variable(env, x); }
+            if !ast::is_some(find_entry(m, ns_name(), x, false)) {
+              ast::na.set(pat, local_path(env, start, x));
+            }
           }
         }
       } else if ast::kind_of(pat) == ast::k_pt_record() {
@@ -902,9 +919,11 @@ assume Std {
         while i < ast::c_of(pat) {
           let field = ast::kid_at(ast::b_of(pat), i);
           if ast::is_some(ast::b_of(field)) {
-            scoped_pattern(m, env, ast::b_of(field));
+            scoped_pattern(m, env, start, ast::b_of(field));
           } else {
-            scoped_variable(env, ast::a_of(field));
+            # Expand the pun so the label keeps its public spelling.
+            let p = local_path(env, start, ast::a_of(field));
+            ast::nb.set(field, ast::node2(ast::k_pt_path(), p, ast::none()));
           }
           i = i + 1;
         }
@@ -917,10 +936,23 @@ assume Std {
       let inner = nested_env(env);
       var i = 0;
       while i < n {
-        scoped_variable(inner, ast::a_of(ast::kid_at(ps, i)));
+        let p = ast::kid_at(ps, i);
+        let x = ast::a_of(p);
+        let before = inner.length();
+        let key = scoped_variable(inner, env.length(), x);
+        if ast::is_some(body) {
+          if inner.length() == before {
+            error_range(e_dup(), m, x, ast::source_start(p), ast::source_end(p));
+          }
+        }
+        ast::na.set(p, key);
         i = i + 1;
       }
       scoped_node(m, inner, body);
+    }
+
+    fn is_local_binding(k: Int): Bool {
+      if k == ast::k_st_let() { true } else { k == ast::k_st_var() }
     }
 
     # Compact away the uses, retaining the original ids of declarations
@@ -938,8 +970,10 @@ assume Std {
           location.write(saved);
         } else {
           scoped_node(m, env, id);
-          if k == ast::k_st_let() { scoped_variable(env, ast::a_of(id)); }
-          if k == ast::k_st_var() { scoped_variable(env, ast::a_of(id)); }
+          # Only the continuation sees the new identity.
+          if is_local_binding(k) {
+            ast::na.set(id, scoped_variable(env, env.length(), ast::a_of(id)));
+          }
           ast::kids.set(run + kept, id);
           kept = kept + 1;
         }
@@ -951,6 +985,34 @@ assume Std {
     fn scoped_ref(m: Int, env: IntList, id: Int, value: Bool) {
       ast::na.set(id, scoped_path(env, ast::a_of(id), ns_name(), value));
       scoped_run(m, env, ast::b_of(id), ast::c_of(id));
+    }
+
+    # Only val bindings read a bare RHS as an expression. Type, function,
+    # method and functor providers use paths even beside a same-named local.
+    fn scoped_provider(m: Int, env: IntList, target: Int, rhs: Int) {
+      if !ast::is_some(rhs) { return (); }
+      let p = ast::a_of(target);
+      if ast::is_some(p) {
+        let s = resolve_quietly(m, p);
+        if ast::is_some(s) {
+          if sym_kind.get(s) == sk_val() {
+            scoped_node(m, env, rhs);
+            return ();
+          }
+        }
+      }
+      if ast::kind_of(rhs) == ast::k_ex_path() {
+        scoped_ref(m, env, rhs, false);
+        return ();
+      }
+      if ast::kind_of(rhs) == ast::k_ex_field() {
+        let base = ast::a_of(rhs);
+        if ast::kind_of(base) == ast::k_ex_path() {
+          scoped_ref(m, env, base, false);
+          return ();
+        }
+      }
+      scoped_node(m, env, rhs);
     }
 
     fn scoped_node(m: Int, env: IntList, id: Int) {
@@ -1038,7 +1100,7 @@ assume Std {
       } else if k == ast::k_arm() {
         scoped_node(m, env, a);
         let inner = nested_env(env);
-        scoped_pattern(m, inner, a);
+        scoped_pattern(m, inner, env.length(), a);
         scoped_node(m, inner, b);
       } else if k == ast::k_pt_path() {
         ast::na.set(id, scoped_path(env, a, ns_name(), false));
@@ -1068,12 +1130,13 @@ assume Std {
         scoped_node(m, env, b);
         scoped_node(m, env, c);
       } else if k == ast::k_st_assign() {
+        ast::na.set(id, scoped_name(env, ns_name(), a, true));
         scoped_node(m, env, b);
       } else if k == ast::k_st_bind() {
         scoped_run(m, env, a, b);
       } else if k == ast::k_st_item() {
         scoped_node(m, env, a);
-        scoped_node(m, env, b);
+        scoped_provider(m, env, a, b);
       } else if k == ast::k_st_while() {
         scoped_node(m, env, a);
         scoped_node(m, env, b);
@@ -1246,14 +1309,8 @@ assume Std {
           return ();
         }
         mstate.set(m, 1);
-        var node = ast::nkind.length();
         parse_module(m);
         let valid = syntax::errs.read() == 0;
-        var uses = 0;
-        while node < ast::nkind.length() {
-          if ast::kind_of(node) == ast::k_d_use() { uses = uses + 1; }
-          node = node + 1;
-        }
         let env = int_list();
         declare(m);
         # Bind every file alias before processing uses in source order.
@@ -1277,16 +1334,13 @@ assume Std {
             let saved = location.read();
             location.write(d + 1);
             open_module(m, outer, d, ast::none(), env);
-            uses = uses - 1;
             location.write(saved);
           }
           i = i + 1;
         }
         if ast::is_some(outer) { inherit_scope(m, outer); }
         if valid {
-          if uses > 0 {
-            scoped_run(m, env, mroots.get(m), root_count(m));
-          }
+          scoped_run(m, env, mroots.get(m), root_count(m));
         }
         mstate.set(m, 2);
       }

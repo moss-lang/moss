@@ -109,7 +109,7 @@ Definition lambda_need_keys (C : cx) (index : pix) : list item :=
     end) (iuniq_fast (map fst (c_provisions C))).
 
 Definition lambda_parameter_message (what parameter : string) (actual expected : ty) : string :=
-  "parameter `" ++ parameter ++ "` of the anonymous function bound to " ++ what ++
+  "parameter `" ++ show_local parameter ++ "` of the anonymous function bound to " ++ what ++
   " is annotated " ++ qty W actual ++ ", but " ++ what ++ " declares " ++ qty W expected ++ " there (D70)".
 
 Definition lambda_return_message (what : string) (expected actual : ty) : string :=
@@ -139,7 +139,7 @@ Definition lambda_provider (what : string) (F : frame) (C : cx) (ps : list (name
              ("the anonymous function bound to " ++ what ++ " takes " ++ nat_str (List.length ps) ++
               " parameter(s), but " ++ what ++ " takes " ++ nat_str (List.length (sg_params sg)) ++ " (D70)") in
   let* _ := match suniq_dup (map fst ps) with
-            | Some n => fail ("anonymous function parameter `" ++ n ++ "` is declared twice")
+            | Some n => fail ("anonymous function parameter `" ++ show_local n ++ "` is declared twice")
             | None => ret tt end in
   let* _ := miter (fun q => check_lambda_annotation F C this (snd q) (snd (fst q))
     (fun actual => lambda_parameter_message what (fst (fst q)) actual (snd q))) (combine ps (sg_params sg)) in

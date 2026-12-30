@@ -115,14 +115,14 @@ Definition names := Lexical.names.
 Fixpoint declared (d : adecl) : names :=
   match d with
   | ADUse _ => []
-  | ADScopedFunctor x _ _ _ => [((false,x),None)]
   | ADAssume _ ds => flat_map declared ds
-  | ADType x | ADAlias x _ | ADTag x _ _ _ | ADBareTag x | ADVal x _ _
-  | ADFn RPlain x _ _ _ | ADCtx x _ | ADFunctor x _ _ _ _ => [((false,x), None)]
-  | ADFn RDetached x _ _ _ => [((true,x), None)]
+  | ADVal x _ _ => [((false,x), Lexical.ValueDecl)]
+  | ADType x | ADAlias x _ | ADTag x _ _ _ | ADBareTag x | ADScopedFunctor x _ _ _
+  | ADFn RPlain x _ _ _ | ADCtx x _ | ADFunctor x _ _ _ _ => [((false,x), Lexical.OtherDecl)]
+  | ADFn RDetached x _ _ _ => [((true,x), Lexical.OtherDecl)]
   | ADFn (RAttached _) _ _ _ _ => []
   end.
-Definition lookup := @Lexical.lookup (option string).
+Definition lookup := @Lexical.lookup Lexical.entry.
 Definition prepared := list (amodule * names).
 Definition at_path (ms : prepared) (p : string) :=
   find (fun kv => String.eqb (am_path (fst kv)) p) ms.
@@ -168,7 +168,7 @@ Definition assemble (ms : prepared) (outer : string) (m : amodule) : result prep
     | ImportFile q x => [(x, normalize "/" (Some (am_path m)) q)]
     | _ => [] end) (f_directives f) in
   (* Generated aliases are needed only to resolve their own selections. *)
-  let aliases := map (fun '(x,p) => ((false,x), Some p)) files in
+  let aliases := map (fun '(x,p) => ((false,x), Lexical.ModulePath p)) files in
   let local := app aliases (flat_map declared (f_decls f)) in
   let pub := filter (fun kv => negb (String.prefix "%import" (snd (fst kv)))) local in
   let imports := map (fun '(x,p) =>
@@ -4363,7 +4363,7 @@ Inductive TypesExpr (W : world) : frame -> cx -> aexpr -> option ty -> expressio
 | TypesUnit : forall F C exp, TypesExpr W F C AEUnit exp PlanUnit TUnit
 | TypesThis : forall F C exp t, fr_this F = Some t -> TypesExpr W F C AEThis exp PlanThis t
 | TypesLocal : forall F C exp n t mu,
-    slook n (c_locals C) = Some (t, mu) -> Named F n ->
+    slook n (c_locals C) = Some (t, mu) -> Named F n -> Lexical.local_name n = true ->
     TypesExpr W F C (AEPath [n] None) exp (PlanLocal n) t
 | TypesBlock : forall F C exp b plan t,
     TypesBlkE W F C b exp plan t ->
@@ -4402,7 +4402,7 @@ Inductive TypesExpr (W : world) : frame -> cx -> aexpr -> option ty -> expressio
     nlook f (c_fns C) = Some g -> TypesArgs W F C args (sg_params g) plans ->
     TypesExpr W F C (AECall pa None args) exp (PlanAbstractCall f plans) (sg_ret g)
 | TypesBareTag : forall F C exp path tag,
-    (forall n, path = [n] -> slook n (c_locals C) = None) ->
+    Lexical.local_path path = false ->
     resolve_sym W (fr_mod F) path = Some tag -> BareTag W tag ->
     TypesExpr W F C (AEPath path None) exp (PlanTag tag [] PlanUnit) (TNom tag [])
 | TypesTag : forall F C exp path a args payload tag brackets readings arguments payload_type plan actual,
@@ -4460,12 +4460,12 @@ Inductive TypesExpr (W : world) : frame -> cx -> aexpr -> option ty -> expressio
     NumericText text -> TypesLiteral W C (literal_tree_of text) plan t ->
     TypesExpr W F C (AELit text) exp (PlanNumeric plan) t
 | TypesGlobalValue : forall F C exp path symbol d name annotation t,
-    (forall n, path = [n] -> slook n (c_locals C) = None) ->
+    Lexical.local_path path = false ->
     resolve_sym W (fr_mod F) path = Some symbol -> w_decl W symbol = Some d ->
     d_ast d = ADVal name annotation None -> nlook symbol (c_vals C) = Some t ->
     TypesExpr W F C (AEPath path None) exp (PlanGlobalValue symbol) t
 | TypesConstant : forall F C exp path symbol d name annotation source t layout plan actual,
-    (forall n, path = [n] -> slook n (c_locals C) = None) ->
+    Lexical.local_path path = false ->
     resolve_sym W (fr_mod F) path = Some symbol -> w_decl W symbol = Some d ->
     d_ast d = ADVal name annotation (Some source) -> d_assumes d = [] ->
     TyOf W (d_mod d) [] None annotation t ->

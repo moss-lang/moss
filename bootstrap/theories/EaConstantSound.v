@@ -1,5 +1,6 @@
 (* A cached constant keeps its declaration's typed initializer and code. *)
 From Stdlib Require Import List String Bool Arith.
+From NM Require Lexical.
 From NM Require AuditBase.
 From NM Require Import Audit EaBase EaTypes EaTypesSound EaControlSound.
 From NM Require Import LegacyBodyJudgments.
@@ -42,7 +43,7 @@ Proof.
 Qed.
 
 Lemma constant_reading_ex : forall W P F C path expected symbol d n syntax initial code declared,
-  (forall local, path = [local] -> slook local (c_locals C) = None) ->
+  Lexical.local_path path = false ->
   resolve_sym W (fr_mod F) path = Some symbol ->
   w_decl W symbol = Some d -> d_ast d = ADVal n syntax (Some initial) ->
   ConstantReading W P d syntax initial code declared ->

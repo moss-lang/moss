@@ -1,6 +1,7 @@
 (* Combined body judgments used by the safety and elaborator proofs.
    BodyProgramTyping proves their agreement with the separated rules in Audit. *)
 From Stdlib Require Import List String.
+From NM Require Lexical.
 From NM Require AuditBase.
 From NM Require Import Audit.
 Import ListNotations Audit.Input AuditBase.Semantics AuditBase.Semantics.Elaboration.
@@ -126,21 +127,21 @@ Inductive Ex (W : world) (P : program) : frame -> cx -> aexpr -> option ty -> ex
 | ExUnit : forall F C exp, Ex W P F C AEUnit exp EUnit TUnit
 | ExThis : forall F C exp t, fr_this F = Some t -> Ex W P F C AEThis exp (EVar 0) t
 | ExLocal : forall F C exp n t mu,
-    slook n (c_locals C) = Some (t, mu) -> Named F n ->
+    slook n (c_locals C) = Some (t, mu) -> Named F n -> Lexical.local_name n = true ->
     Ex W P F C (AEPath [n] None) exp (EVar (var_of F n)) t
 | ExBareTag : forall F C exp pa s,
-    (forall n, pa = [n] -> slook n (c_locals C) = None) ->
+    Lexical.local_path pa = false ->
     resolve_sym W (fr_mod F) pa = Some s -> BareTag W s ->
     Ex W P F C (AEPath pa None) exp (ETag s [] EUnit) (TNom s [])
 | ExVal : forall F C exp pa s d n t0 t,
-    (forall n', pa = [n'] -> slook n' (c_locals C) = None) ->
+    Lexical.local_path pa = false ->
     resolve_sym W (fr_mod F) pa = Some s -> w_decl W s = Some d -> d_ast d = ADVal n t0 None ->
     nlook s (c_vals C) = Some t ->
     Ex W P F C (AEPath pa None) exp (EVal s) t
 (* a defined val (no assumptions yet, [D50]) is its initializer, inlined,
    elaborated in an empty context *)
 | ExConst : forall F C exp pa s d n t0 i t x,
-    (forall n', pa = [n'] -> slook n' (c_locals C) = None) ->
+    Lexical.local_path pa = false ->
     resolve_sym W (fr_mod F) pa = Some s -> w_decl W s = Some d -> d_ast d = ADVal n t0 (Some i) ->
     d_assumes d = [] -> TyOf W (d_mod d) [] None t0 t ->
     (exists F0 t', Ex W P F0 (Cx [] [] [] [] []) i (Some t) x t' /\ fits t' t /\

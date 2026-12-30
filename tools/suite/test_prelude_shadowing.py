@@ -586,3 +586,63 @@ def test_local_use_does_not_permit_local_file_imports():
         'fn main() {} import "./ops.moss" as ops;',
     ]:
         rejects([("ops.moss", "fn go() {}"), ("main.moss", main)], "!G ", ORACLE_FRONT_END)
+
+
+def test_local_identities_survive_shadowing_assignment_and_capture():
+    accepts(
+        [
+            (
+                "main.moss",
+                """fn emit();
+assume std::base::ReferenceBase {
+  fn main() {
+    bind StdBase;
+    var x = char::H;
+    {
+      var x = x;
+      bind emit=()=>{ putchar(x); };
+      x = char::i;
+      emit();
+      putchar(x);
+    };
+    putchar(x);
+    putchar(char::newline);
+  }
+}
+""",
+            ),
+        ],
+        "HiH\n",
+    )
+
+
+def test_local_names_do_not_rename_fields_or_function_providers():
+    accepts(
+        [
+            ("lib.moss", "fn target(); fn x() {} val item: ();"),
+            (
+                "main.moss",
+                """import "./lib.moss" as lib;
+use lib::{x, target, item};
+tag Box { x: () };
+fn go(x: ()) {
+  bind target = x;
+  bind item = x;
+  target();
+  let box = Box { x };
+  match box { Box { x } => x }
+}
+fn main() { go(()); }
+""",
+            ),
+        ],
+        "",
+    )
+
+
+def test_simultaneous_parameters_cannot_shadow_one_another():
+    for source in [
+        "fn take(x: (), x: ()) {} fn main() { take((), ()); }",
+        "fn take(a: (), b: ()); fn main() { bind take = (x, x) => (); take((), ()); }",
+    ]:
+        rejects([("main.moss", source)], "!A ")

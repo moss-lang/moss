@@ -74,7 +74,7 @@ Definition elab_fn (f : nat) : M unit :=
       let* g := pure (sig_of W fuel f (c_ty C) this) in
       let pnames := map fst ps in
       let* _ := match suniq_dup ((if is_some this then ["this"] else []) ++ pnames) with
-                | Some n => fail ("parameter `" ++ n ++ "` of " ++ qs W f ++ " is declared twice")
+                | Some n => fail ("parameter `" ++ show_local n ++ "` of " ++ qs W f ++ " is declared twice")
                 | None => ret tt end in
       let F := Frame (d_mod d) (Some (sg_ret g)) this false
                      (mk_frame_vars (is_some this) pnames (block_names W fuel (d_mod d) b)) [] [] [] in

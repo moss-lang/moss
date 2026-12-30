@@ -5720,7 +5720,7 @@ Proof.
   - destruct D as
       [F C exp
       |F C exp t This
-      |F C exp n t mu Found Named
+      |F C exp n t mu Found Named Private
       |F C exp pa s NotLocal R K
       |F C exp pa s dcl n t0 t NotLocal R Decl Ast Val
       |F C exp pa s dcl n t0 i t x NotLocal R Decl Ast NoAssume TyOf0 Init

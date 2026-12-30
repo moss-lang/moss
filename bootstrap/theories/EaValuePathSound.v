@@ -1,6 +1,7 @@
 (* Global values read their source declaration. Local references are
    translated using the checked numbering. *)
 From Stdlib Require Import List String Bool.
+From NM Require Lexical.
 From NM Require AuditBase.
 From NM Require Import Audit EaBase EaExpr EaControlSound EaChecked.
 From NM Require Import LegacyBodyJudgments.
@@ -23,7 +24,7 @@ Definition ConstantsChecked : Prop :=
 Hypothesis Constants : ConstantsChecked.
 
 Theorem global_value_sound : forall F C path expected,
-  (forall n, path = [n] -> slook n (c_locals C) = None) ->
+  Lexical.local_path path = false ->
   ExActionSound E P valid post F C (AEPath path None) expected (read_global_value E R F C path).
 Proof.
   intros F C path expected Local before [code t] after Run.
@@ -61,19 +62,15 @@ Theorem value_path_sound : forall n F C path application expected,
 Proof.
   intros n F C path [application|] expected before [code t] after Run; [discriminate|].
   cbn [ex] in Run.
-  destruct path as [|name [|next rest]].
-  - exact (global_value_sound F C [] expected ltac:(intros; discriminate) before (code, t) after Run).
-  - destruct (slook name (c_locals C)) as [[t' mutability]|] eqn:Local.
-    + apply mbind_ok in Run as ([] & middle & NamedCheck & Run).
-      unfold need_named in NamedCheck.
-      destruct (slook name (fr_var F)) as [slot|] eqn:Slot; [|discriminate NamedCheck].
-      injection NamedCheck as <-. injection Run as <- <- <-.
-      split; [tauto|]. intros Valid _. split; [exact Valid|].
-      eapply ExLocal; [exact Local|]. unfold Named. congruence.
-    + assert (Missing : forall other, [name] = [other] -> slook other (c_locals C) = None).
-      { intros other Equal. now injection Equal as <-. }
-      exact (global_value_sound F C [name] expected Missing before (code, t) after Run).
-  - exact (global_value_sound F C (name :: next :: rest) expected ltac:(intros; discriminate)
-      before (code, t) after Run).
+  destruct (Lexical.local_path path) eqn:LocalPath.
+  - destruct path as [|name [|next rest]]; try discriminate LocalPath.
+    destruct (slook name (c_locals C)) as [[t' mutability]|] eqn:Local; [|discriminate Run].
+    apply mbind_ok in Run as ([] & middle & NamedCheck & Run).
+    unfold need_named in NamedCheck.
+    destruct (slook name (fr_var F)) as [slot|] eqn:Slot; [|discriminate NamedCheck].
+    injection NamedCheck as <-. injection Run as <- <- <-.
+    split; [tauto|]. intros Valid _. split; [exact Valid|].
+    eapply ExLocal; [exact Local|unfold Named; congruence|exact LocalPath].
+  - exact (global_value_sound F C path expected LocalPath before (code, t) after Run).
 Qed.
 End Paths.

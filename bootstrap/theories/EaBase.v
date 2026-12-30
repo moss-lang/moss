@@ -466,7 +466,15 @@ Definition sym_name (s : nat) : string :=
   | Some d => match filed_name (d_ast d) with Some (_, n) => n | None =>
                 match d_ast d with ADFn _ n _ _ _ => n | _ => "?" end end
   | None => String name_mark (String.append (Syntax.show_nat s) (String name_mark EmptyString)) end.
-Definition show_path (pa : path) : string := String.concat "::" pa.
+(* Diagnostics use the original spelling of a resolved local. *)
+Definition show_local (x : name) : string :=
+  if String.prefix "%local" x then
+    match String.index 0 "_" x with
+    | Some i => String.substring (S i) (String.length x) x
+    | None => x
+    end
+  else x.
+Definition show_path (pa : path) : string := String.concat "::" (map show_local pa).
 
 (* a symbol as the old oracle named it: `.m` for a detached method,
    `R.m` for one attached to R *)

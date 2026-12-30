@@ -2,6 +2,7 @@
    equivalence is assumed. *)
 From Stdlib Require Import List String Arith Lia.
 From NM Require Import AuditBase.
+From NM Require Lexical.
 From NM Require Import LegacyBodyJudgments.
 From NM Require Import Audit.
 Import AuditBase.Semantics.
@@ -30,6 +31,22 @@ Proof. intros F receiver [_ [_ [Reserved _]]]. exact (Reserved "x"). Qed.
 Example generations_cannot_repeat : forall W F C g,
   ~ FreshFor W F C [g;g].
 Proof. intros W F C g [Distinct _]. inversion Distinct; subst. apply H1. simpl; auto. Qed.
+
+Example shadowing_is_resolved_before_typing :
+  Lexical.block (fun _ => []) (Lexical.Scope [] [] [])
+    (ABlock [ASLet "x" None AEUnit; ASVar "x" None (AEPath ["x"] None);
+             ASAssign "x" AEUnit] (Some (AEPath ["x"] None))) (Lexical.State 0 []) =
+  let x := Lexical.local_key 1 "x" in let y := Lexical.local_key 2 "x" in
+  inl (ABlock [ASLet x None AEUnit; ASVar y None (AEPath [x] None);
+               ASAssign y AEUnit] (Some (AEPath [y] None)), Lexical.State 3 []).
+Proof. reflexivity. Qed.
+
+Example repeated_parameters_keep_the_same_key :
+  Lexical.declaration (fun _ => []) (Lexical.Scope [] [] [])
+    (ADFn RPlain "f" [("x",ATUnit);("x",ATUnit)] None None) (Lexical.State 0 []) =
+  let x := Lexical.local_key 0 "x" in
+  inl (ADFn RPlain "f" [(x,ATUnit);(x,ATUnit)] None None,Lexical.State 1 []).
+Proof. reflexivity. Qed.
 
 Example inner_let_does_not_capture_outer_x :
   free_names (fun _ => false)

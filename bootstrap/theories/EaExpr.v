@@ -10,6 +10,7 @@
 (* ------------------------------------------------------------------------ *)
 
 From Stdlib Require Import List String Bool Arith.
+From NM Require Lexical.
 From NM Require AuditBase.
 From NM Require Import Audit EaBase EaTypes EaCall EaFamily EaDecide.
 Import ListNotations.
@@ -24,7 +25,7 @@ Let fuel := e_fuel E.
 Variable R : rec.
 
 Definition need_named (F : frame) (n : name) : M unit :=
-  check (is_some (slook n (fr_var F))) ("local `" ++ n ++ "` is not numbered").
+  check (is_some (slook n (fr_var F))) ("local `" ++ show_local n ++ "` is not numbered").
 
 (* the parameter names of a fn or method symbol *)
 Definition param_names (s : nat) : list name :=
@@ -249,12 +250,15 @@ Fixpoint ex (n : nat) (F : frame) (C : cx) (e : aexpr) (exp : option ty) {struct
   | AEUnit => ret (EUnit, TUnit)
   | AEThis => let* t := lift (fr_this F) "`this` is only legal inside method bodies" in ret (EVar 0, t)
   | AEPath pa None =>
-      let local := match pa with [x] => slook x (c_locals C) | _ => None end in
-      match local, pa with
-      | Some (t, _), [x] => let* _ := need_named F x in ret (EVar (var_of F x), t)
-      | _, _ =>
-          read_global_value F C pa
-      end
+      if Lexical.local_path pa then
+        match pa with
+        | [x] => match slook x (c_locals C) with
+                 | Some (t, _) => let* _ := need_named F x in ret (EVar (var_of F x), t)
+                 | None => fail "local outside its lexical scope"
+                 end
+        | _ => fail "expected a local identity"
+        end
+      else read_global_value F C pa
   | AEPath pa (Some _) => fail (bq (show_path pa ++ "[…]") ++ ": only a type or a tag constructor takes brackets")
   | AECall pa a argl =>
       let* s := lift (resolve_sym W (fr_mod F) pa) (bq (show_path pa) ++ " is not in scope") in
@@ -462,7 +466,7 @@ with args (n : nat) (F : frame) (C : cx) (who : string) (pns : list name) (l : l
           let* (x, at') := ex n' F C a (Some t) in
           let pn := match pns with p :: _ => p | [] => "?" end in
           let* _ := check (fitsb (canon C at') (canon C t))
-                     ("argument `" ++ pn ++ "` of " ++ bq who ++ " is " ++ qty W (canon C at') ++ ", expected " ++ qty W (canon C t)) in
+                     ("argument `" ++ show_local pn ++ "` of " ++ bq who ++ " is " ++ qty W (canon C at') ++ ", expected " ++ qty W (canon C t)) in
           let* xs := args n' F C who (tl pns) r ts' in
           ret (x :: xs)
       | _, _ => fail (bq who ++ " takes " ++ nat_str (List.length ts) ++ " argument(s), got " ++ nat_str (List.length l))
@@ -622,7 +626,7 @@ with blk (n : nat) (F : frame) (C : cx) (ss : list astmt) (tl : option aexpr) (e
                                | None => ret None end in
               let* (v, vt) := ex n' F C y declared in
               let* t0 := match declared with
-                         | Some d => let* _ := check (fitsb vt d) ("`" ++ x ++ "` is declared " ++ qty W d ++ " but initialized with " ++ qty W vt) in ret d
+                         | Some d => let* _ := check (fitsb vt d) ("`" ++ show_local x ++ "` is declared " ++ qty W d ++ " but initialized with " ++ qty W vt) in ret d
                          | None => ret vt end in
               let* _ := need_named F x in
               let* ((xr, t), made) := blk n' F (add_local C x t0 mu) rest tl exp in
@@ -631,13 +635,13 @@ with blk (n : nat) (F : frame) (C : cx) (ss : list astmt) (tl : option aexpr) (e
               match slook x (c_locals C) with
               | Some (tv, LVar) =>
                   let* (v, vt) := ex n' F C y (Some tv) in
-                  let* _ := check (fitsb vt tv) ("cannot assign " ++ qty W vt ++ " to `" ++ x ++ ": " ++ sty W tv ++ "`") in
+                  let* _ := check (fitsb vt tv) ("cannot assign " ++ qty W vt ++ " to `" ++ show_local x ++ ": " ++ sty W tv ++ "`") in
                   let* ((xr, t), made) := blk n' F C rest tl exp in
                   let* _ := need_named F x in
                   ret (ESeq (EAssign (var_of F x) v) xr, t, made)
-              | Some (_, LCaptured) => fail ("`" ++ x ++ "` is a local captured by an anonymous function, which captures it by value and may not assign it (D70)")
-              | Some _ => fail ("`" ++ x ++ "` is not a `var`")
-              | None => fail ("`" ++ x ++ "` is not in scope")
+              | Some (_, LCaptured) => fail ("`" ++ show_local x ++ "` is a local captured by an anonymous function, which captures it by value and may not assign it (D70)")
+              | Some _ => fail ("`" ++ show_local x ++ "` is not a `var`")
+              | None => fail ("`" ++ show_local x ++ "` is not in scope")
               end
           | ASExpr y =>
               match rest, tl with

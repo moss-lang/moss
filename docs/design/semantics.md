@@ -240,6 +240,17 @@ fn example() {
 }
 ```
 
+Before type checking, lexical resolution gives each local binding a
+private name. A bare value read or assignment refers to the innermost
+binding of that spelling. In `let x = x;`, the initializer still sees
+the previous `x`. Parameters enter scope together, as do the bindings
+in one match arm. Repeating a name within one such group preserves the
+duplicate for checking. A closure keeps the identities visible at its
+definition. Field labels, call heads and named providers keep their
+ordinary lookup rules. In `bind target = x;`, the right side is a
+value read when `target` is a `val`. Typing then checks the type,
+slot and mutability of each resolved local.
+
 The parser expands a list from left to right. For example,
 `use std::wasm::{Wasm, I32, I64};` selects all three names from
 `std::wasm`. A single detached selection puts the dot before the whole

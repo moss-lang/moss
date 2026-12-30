@@ -35,6 +35,18 @@ assume Std {
   assume Interner {
     fn no_name(): Int { -1 }
 
+    # Local identities share the spelling for diagnostics, but are never
+    # entered in a hash bucket. Reserve a link distinct from end-of-chain.
+    fn private_link(): Int { -2 }
+
+    fn fresh_local(name: Int): Int {
+      let id = ilens.length();
+      istarts.push(istarts.get(name));
+      ilens.push(ilens.get(name));
+      ilink.push(private_link());
+      id
+    }
+
     fn hash_step(h: Int, c: Int): Int {
       h * 31 + c
     }
@@ -79,9 +91,11 @@ assume Std {
       imask.write(size - 1);
       var id = 0;
       while id < ilens.length() {
-        let b = name_hash(id) & imask.read();
-        ilink.set(id, ibuckets.get(b));
-        ibuckets.set(b, id);
+        if ilink.get(id) != private_link() {
+          let b = name_hash(id) & imask.read();
+          ilink.set(id, ibuckets.get(b));
+          ibuckets.set(b, id);
+        }
         id = id + 1;
       }
     }

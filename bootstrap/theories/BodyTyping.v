@@ -1,6 +1,7 @@
 (* Relate source typing and structural translation to the combined
    judgments used by the safety proof. *)
 From Stdlib Require Import List String Bool.
+From NM Require Lexical.
 From NM Require AuditBase.
 From NM Require Import Audit BodyLiteralTyping BodyMethodTyping.
 From NM Require Import LegacyBodyJudgments.
@@ -399,15 +400,12 @@ Definition HasBranchPlan (W : world) (P : program) (F : frame) (C : cx) (source 
     exists plan, TypesBranch W F C source expected plan t /\ translate_expr F C plan = code.
 
 Theorem bare_tag_source_has_plan : forall W P F C path tag,
-  (forall n, path = [n] -> slook n (c_locals C) = None) ->
+  Lexical.local_path path = false ->
   resolve_sym W (fr_mod F) path = Some tag -> BareTag W tag ->
   HasExpressionPlan W P F C (AEPath path None).
 Proof.
   intros W P F C path tag NotLocal Resolve Kind expected code t Typed. inversion Typed; subst.
-  all: try solve [exfalso; match goal with
-    | Read : slook ?name (c_locals ?context) = Some _ |- _ =>
-      pose proof (NotLocal name eq_refl); congruence
-    end].
+  all: try solve [cbn [Lexical.local_path] in NotLocal; congruence].
   all: try solve [eexists; split; [eapply TypesBareTag; eassumption|reflexivity]].
   all: exfalso; destruct Kind as [bare_name Bare]; unfold ast_of in Bare.
   all: match goal with
@@ -687,7 +685,7 @@ Qed.
    in scope are local at that occurrence, including after let/var. *)
 Inductive LocalExpr : list name -> aexpr -> Prop :=
 | LocalUnit : forall scope, LocalExpr scope AEUnit
-| LocalPath : forall scope n, In n scope -> LocalExpr scope (AEPath [n] None)
+| LocalPath : forall scope n, In n scope -> Lexical.local_name n = true -> LocalExpr scope (AEPath [n] None)
 | LocalReturnUnit : forall scope, LocalExpr scope (AEReturn None)
 | LocalReturn : forall scope result, LocalExpr scope result -> LocalExpr scope (AEReturn (Some result))
 | LocalBlockExpr : forall scope statements tail,
@@ -725,14 +723,11 @@ Proof.
   intros W P. apply local_body_ind.
   - intros scope F C expected code t Known Typed. inversion Typed; subst.
     exists PlanUnit. split; [constructor|reflexivity].
-  - intros scope n Member F C expected code t Known Typed.
+  - intros scope n Member Local F C expected code t Known Typed.
     destruct (Known n Member) as (local_type & mode & Read).
     inversion Typed; subst; try solve [
       eexists (PlanLocal _); split; [eapply TypesLocal; eassumption|reflexivity]].
-    all: exfalso; match goal with
-      | NotLocal : forall n', [?local] = [n'] -> slook n' (c_locals ?context) = None |- _ =>
-        specialize (NotLocal local eq_refl); congruence
-      end.
+    all: cbn [Lexical.local_path] in *; congruence.
   - intros scope F C expected code t Known Typed. inversion Typed; subst.
     exists PlanReturnUnit. split; [now constructor|reflexivity].
   - intros scope result Local IH F C expected code t Known Typed.
@@ -779,15 +774,15 @@ Proof.
 Qed.
 
 Definition local_example_frame : frame :=
-  Frame "/main.moss" (Some TUnit) None false [("saved", 1)] [] [] [].
+  Frame "/main.moss" (Some TUnit) None false [("%local0_saved", 1)] [] [] [].
 
 Definition local_example_source : aexpr :=
-  AEBlock (ABlock [ASLet "saved" None AEUnit]
-    (Some (AEReturn (Some (AEPath ["saved"] None))))).
+  AEBlock (ABlock [ASLet "%local0_saved" None AEUnit]
+    (Some (AEReturn (Some (AEPath ["%local0_saved"] None))))).
 
 Definition local_example_plan : expression_plan :=
-  PlanBlock (PlanLet "saved" TUnit LLet PlanUnit
-    (PlanTail (PlanReturn (PlanLocal "saved")))).
+  PlanBlock (PlanLet "%local0_saved" TUnit LLet PlanUnit
+    (PlanTail (PlanReturn (PlanLocal "%local0_saved")))).
 
 Example local_example_types : forall W,
   TypesExpr W local_example_frame (Cx [] [] [] [] []) local_example_source None local_example_plan never.
@@ -802,7 +797,7 @@ Proof.
     + discriminate.
     + apply TypesTail. eapply TypesReturn with (expected := TUnit) (actual := TUnit).
       * reflexivity.
-      * eapply TypesLocal; [reflexivity|discriminate].
+      * eapply TypesLocal; [reflexivity|discriminate|reflexivity].
       * now left.
   - intros g [].
   - exact I.
